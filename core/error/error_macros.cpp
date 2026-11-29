@@ -39,6 +39,26 @@
 
 #include <cstdio>
 
+#ifdef __GD_CC__
+// compiler.gd (__GD_CC__): with GD_CC_ERROR_BACKTRACE set in the environment,
+// an error is printed with the functions that it came from, which the
+// message's file and line alone do not say.
+#include <cstdlib>
+#include <execinfo.h>
+
+static void _err_print_gd_cc_backtrace() {
+	static int enabled = -1;
+	if (enabled < 0) {
+		enabled = getenv("GD_CC_ERROR_BACKTRACE") != nullptr;
+	}
+	if (enabled) {
+		void *pcs[24];
+		int n = backtrace(pcs, 24);
+		backtrace_symbols_fd(pcs, n, 2);
+	}
+}
+#endif
+
 // Optional physics interpolation warnings try to include the path to the relevant node.
 #if defined(DEBUG_ENABLED) && defined(TOOLS_ENABLED)
 #include "core/config/project_settings.h"
@@ -122,6 +142,10 @@ void _err_print_error(const char *p_function, const char *p_file, int p_line, co
 
 	is_printing_error = true;
 
+#ifdef __GD_CC__
+	_err_print_gd_cc_backtrace();
+#endif
+
 	if (OS::get_singleton()) {
 		OS::get_singleton()->print_error(p_function, p_file, p_line, p_error, p_message, p_editor_notify, (Logger::ErrorType)p_type, ScriptServer::capture_script_backtraces(false));
 	} else {
@@ -161,6 +185,10 @@ void _err_print_error_asap(const String &p_error, ErrorHandlerType p_type) {
 	}
 
 	is_printing_error = true;
+
+#ifdef __GD_CC__
+	_err_print_gd_cc_backtrace();
+#endif
 
 	if (OS::get_singleton()) {
 		OS::get_singleton()->printerr("%s: %s\n", _error_handler_type_string(p_type), err_details);
