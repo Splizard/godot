@@ -91,7 +91,11 @@ private:
 
 	_FORCE_INLINE_ void _ensure_first_page() {
 		if (unlikely(pages.is_empty())) {
+#ifdef __GD_CC__
+			pages.push_back(memnew(Page)); // compiler.gd: see CallQueue::flush.
+#else
 			pages.push_back(allocator->alloc());
+#endif
 			page_bytes.push_back(0);
 			pages_used = 1;
 		}

@@ -739,9 +739,23 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     }
 
     //Init Cells
+#ifdef __GD_CC__
+    // compiler.gd (__GD_CC__): the bands' lists of cells (yCells) in an
+    // array of their own, and the cells from the start of the pool. Here
+    // the lists take the start of the pool and the cells follow, so the
+    // same bytes are pointers in one band and cells in the next, which
+    // compiler.gd's memory checks type as what they were first used as:
+    // each change stops the world (GODEBUG=crepairs).
+    auto yCellsLen = (bbox.max.y - bbox.min.y) + 1;
+    auto yCellsBuf = tvg::malloc<SwCell*>(sizeof(SwCell*) * yCellsLen);
+#endif
     rw.buffer = cellPool->buffer;
     rw.bufferSize = cellPool->size;
+#ifdef __GD_CC__
+    rw.yCells = yCellsBuf;
+#else
     rw.yCells = reinterpret_cast<SwCell**>(cellPool->buffer);
+#endif
     rw.cells = nullptr;
     rw.maxCells = 0;
     rw.cellsCnt = 0;
@@ -785,6 +799,12 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
         band = bands;
 
         while (band >= bands) {
+#ifdef __GD_CC__
+            rw.yCells = yCellsBuf;
+            rw.yCnt = band->max - band->min;
+
+            int cellStart = 0;
+#else
             rw.yCells = reinterpret_cast<SwCell**>(rw.buffer);
             rw.yCnt = band->max - band->min;
 
@@ -792,6 +812,7 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
             int cellMod = cellStart % sizeof(SwCell);
 
             if (cellMod > 0) cellStart += sizeof(SwCell) - cellMod;
+#endif
 
             auto cellsMax = reinterpret_cast<SwCell*>((char*)rw.buffer + rw.bufferSize);
             rw.cells = reinterpret_cast<SwCell*>((char*)rw.buffer + cellStart);
@@ -826,6 +847,9 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
                be some problems */
             if (middle == bottom) {
                 rleFree(rw.rle);
+#ifdef __GD_CC__
+                tvg::free(yCellsBuf);
+#endif
                 return nullptr;
             }
 
@@ -841,6 +865,9 @@ SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox,
     if (rw.bandShoot > 8 && rw.bandSize > 16) {
         rw.bandSize = (rw.bandSize >> 1);
     }
+#ifdef __GD_CC__
+    tvg::free(yCellsBuf);
+#endif
     return rw.rle;
 }
 

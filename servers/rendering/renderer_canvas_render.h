@@ -447,6 +447,18 @@ public:
 				uint32_t cbc = MIN((current_block + 1), (uint32_t)blocks.size());
 				CommandBlock *blockptr = blocks.ptrw();
 				for (uint32_t i = 0; i < cbc; i++) {
+#ifdef __GD_CC__
+					// compiler.gd (__GD_CC__): a used block is made anew.
+					// Commands of different types are made in a block's
+					// bytes, and after a clear the next ones would be made
+					// in the same bytes as other types, which compiler.gd's
+					// memory checks type as what they were first used as:
+					// each change stops the world (GODEBUG=crepairs).
+					if (blockptr[i].usage > 0) {
+						memfree(blockptr[i].memory);
+						blockptr[i].memory = (uint8_t *)memalloc(CommandBlock::MAX_SIZE);
+					}
+#endif
 					blockptr[i].usage = 0;
 				}
 			}

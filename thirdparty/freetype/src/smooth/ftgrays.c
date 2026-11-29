@@ -1862,6 +1862,12 @@ typedef ptrdiff_t  FT_PtrDist;
   gray_convert_glyph( RAS_ARG )
   {
     TCell    buffer[FT_MAX_GRAY_POOL];
+#ifdef __GD_CC__
+    /* compiler.gd (__GD_CC__): the bands' list heads in an array of  */
+    /* their own, not in the first cells of `buffer', whose words are */
+    /* the cells' integers to compiler.gd's memory checks.            */
+    PCell    ycells_pool[FT_MAX_GRAY_POOL];
+#endif
     size_t   height = (size_t)( ras.cbox.yMax - ras.cbox.yMin );
     size_t   n = FT_MAX_GRAY_POOL / 8;
     TCoord   y;
@@ -1880,7 +1886,11 @@ typedef ptrdiff_t  FT_PtrDist;
     ras.cell_null->next  = NULL;
 
     /* set up vertical bands */
+#ifdef __GD_CC__
+    ras.ycells     = ycells_pool;
+#else
     ras.ycells     = (PCell*)buffer;
+#endif
 
     if ( height > n )
     {

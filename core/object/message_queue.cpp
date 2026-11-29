@@ -58,7 +58,11 @@
 
 void CallQueue::_add_page() {
 	if (pages_used == page_bytes.size()) {
+#ifdef __GD_CC__
+		pages.push_back(memnew(Page)); // compiler.gd: see CallQueue::flush.
+#else
 		pages.push_back(allocator->alloc());
+#endif
 		page_bytes.push_back(0);
 	}
 	page_bytes[pages_used] = 0;
@@ -297,6 +301,16 @@ Error CallQueue::flush() {
 
 	page_bytes[0] = 0;
 	pages_used = 1;
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a page is used once. Messages are made in a
+	// page's bytes, and after a flush the next ones would be made in the same
+	// bytes as other types, which compiler.gd's memory checks type as what they
+	// were first used as: each change stops the world (GODEBUG=crepairs).
+	for (uint32_t k = 0; k < pages.size(); k++) {
+		memdelete(pages[k]);
+		pages[k] = memnew(Page);
+	}
+#endif
 
 	flushing = false;
 	UNLOCK_MUTEX;
@@ -340,6 +354,12 @@ void CallQueue::clear() {
 
 	pages_used = 1;
 	page_bytes[0] = 0;
+#ifdef __GD_CC__
+	for (uint32_t k = 0; k < pages.size(); k++) { // compiler.gd: see flush.
+		memdelete(pages[k]);
+		pages[k] = memnew(Page);
+	}
+#endif
 
 	UNLOCK_MUTEX;
 }
@@ -474,7 +494,11 @@ CallQueue::~CallQueue() {
 	clear();
 	// Let go of pages.
 	for (uint32_t i = 0; i < pages.size(); i++) {
+#ifdef __GD_CC__
+		memdelete(pages[i]); // compiler.gd: see flush.
+#else
 		allocator->free(pages[i]);
+#endif
 	}
 	if (!allocator_is_custom) {
 		memdelete(allocator);
