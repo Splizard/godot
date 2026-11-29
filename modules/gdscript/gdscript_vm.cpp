@@ -805,15 +805,31 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 						if (_code_ptr[ip + 5] == 0) {
 							_code_ptr[ip + 5] = actual_signature;
 							_code_ptr[ip + 6] = static_cast<int>(ret_type);
+#ifdef __GD_CC__
+							// compiler.gd (__GD_CC__): the evaluator as an integer,
+							// copied into the code's ints. It is at an int's alignment,
+							// where compiler.gd's memory checks do not let a pointer be,
+							// and a pointer may not be made of bytes; one made of an
+							// integer that is a function's address is that function.
+							uint64_t op_func_bits = (uint64_t)(uintptr_t)op_func;
+							memcpy(&_code_ptr[ip + 7], &op_func_bits, sizeof(op_func_bits));
+#else
 							Variant::ValidatedOperatorEvaluator *tmp = reinterpret_cast<Variant::ValidatedOperatorEvaluator *>(&_code_ptr[ip + 7]);
 							*tmp = op_func;
+#endif
 						}
 					}
 					initializer_mutex.unlock();
 				} else if (likely(op_signature == actual_signature)) {
 					// If the signature matches, we can use the optimized path.
 					Variant::Type ret_type = static_cast<Variant::Type>(_code_ptr[ip + 6]);
+#ifdef __GD_CC__
+					uint64_t op_func_bits; // compiler.gd: see where it is stored.
+					memcpy(&op_func_bits, &_code_ptr[ip + 7], sizeof(op_func_bits));
+					Variant::ValidatedOperatorEvaluator op_func = (Variant::ValidatedOperatorEvaluator)(uintptr_t)op_func_bits;
+#else
 					Variant::ValidatedOperatorEvaluator op_func = *reinterpret_cast<Variant::ValidatedOperatorEvaluator *>(&_code_ptr[ip + 7]);
+#endif
 
 					// Make sure the return value has the correct type.
 					VariantInternal::initialize(dst, ret_type);
