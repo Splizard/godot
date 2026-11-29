@@ -1190,7 +1190,9 @@
                    FT_Raster*  araster_ )  /* BSDF_PRaster* */
   {
     FT_Memory      memory  = (FT_Memory)memory_;
+#ifndef __GD_CC__
     BSDF_PRaster*  araster = (BSDF_PRaster*)araster_;
+#endif
 
     FT_Error      error;
     BSDF_PRaster  raster = NULL;
@@ -1199,7 +1201,16 @@
     if ( !FT_NEW( raster ) )
       raster->memory = memory;
 
+#ifdef __GD_CC__
+    /* compiler.gd (__GD_CC__): stored as the FT_Raster that the renderer's
+     * member is. A store through a pointer to this raster's own type
+     * types the member as one, and the renderer's own code then uses it
+     * as an FT_Raster again: that change stops the world
+     * (GODEBUG=crepairs). */
+    *araster_ = (FT_Raster)raster;
+#else
     *araster = raster;
+#endif
 
     return error;
   }
