@@ -118,13 +118,20 @@ const Engine = (function () {
 										new Uint8Array(go._inst.exports.mem.buffer, go_src, len),
 									);
 								};
+								// Cross-memory copy: Godot WASM memory → Go WASM memory.
+								go.importObject.gd.bulk_copy_from = function (go_dst, godot_src, len) {
+									new Uint8Array(go._inst.exports.mem.buffer, go_dst, len).set(
+										new Uint8Array(module.HEAPU8.buffer, godot_src, len),
+									);
+								};
 								WebAssembly.compileStreaming(fetch("library.wasm")).then(function (goModule) {
 									var goImportList = WebAssembly.Module.imports(goModule);
 									for (var i = 0; i < goImportList.length; i++) {
 										var imp = goImportList[i];
 										if (imp.module !== "gd") continue;
-										// Prefer raw WASM exports (EMSCRIPTEN_KEEPALIVE puts them on module directly)
-										var rawFn = module["_wasm_gd_" + imp.name];
+										// Prefer raw WASM exports (EMSCRIPTEN_KEEPALIVE puts them on module directly):
+										// graphics.gd's gd.h by its own name, or the earlier interface's wasm_gd_ forwarders.
+										var rawFn = module["_" + imp.name] || module["_wasm_gd_" + imp.name];
 										if (rawFn) {
 											go.importObject.gd[imp.name] = rawFn;
 										} else if (module["gd_" + imp.name]) {
@@ -166,7 +173,10 @@ const Engine = (function () {
 										}
 									}
 									// Ring flush JS fallback (used when Godot lacks the C++ raw export)
-									if (!go.importObject.gd.ring_flush) {
+									var importsRingFlush = goImportList.some(function (imp) {
+										return imp.module === "gd" && imp.name === "ring_flush";
+									});
+									if (importsRingFlush && !go.importObject.gd.ring_flush) {
 										console.warn("ring_flush: using JS fallback (rebuild Godot for native path)");
 										var ptrcall =
 											module["_wasm_gd_object_unsafe_call"] || module.gd_object_unsafe_call;
@@ -198,6 +208,36 @@ const Engine = (function () {
 										// to drive the Go goroutine scheduler.
 										var exports = go._inst.exports;
 										var resume = exports.resume;
+										// graphics.gd's gd.h: each gd_on_* callback is a function pointer
+										// the engine calls through, set to the Go export of that name. The
+										// callbacks that drive the program (start-up and frames) resume
+										// Go's scheduler after they return, the others are called directly.
+										if (module["_gd_on_engine_init_set"]) {
+											var resumed = {
+												gd_on_engine_init: "vi",
+												gd_on_engine_exit: "vi",
+												gd_on_first_frame: "v",
+												gd_on_every_frame: "v",
+												gd_on_final_frame: "v",
+											};
+											for (var name in exports) {
+												var set = module["_" + name + "_set"];
+												if (!name.startsWith("gd_on_") || !set) continue;
+												var fn = exports[name];
+												if (resumed[name]) {
+													fn = (function (f) {
+														return function () {
+															var r = f.apply(null, arguments);
+															resume();
+															return r;
+														};
+													})(fn);
+													set(module.addFunction(fn, resumed[name]));
+												} else {
+													set(module.addFunction(fn));
+												}
+											}
+										}
 										for (var key in exports) {
 											if (key.startsWith("gd_on_")) {
 												(function (fn) {

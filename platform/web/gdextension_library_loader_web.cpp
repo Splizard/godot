@@ -60,8 +60,17 @@ Error GDExtensionJavascriptLoader::open_library(const String &p_path) {
 	return OK;
 }
 
+#ifdef GDUNSAFE_WEB
+// graphics.gd's gd.h (gdunsafe_web.cpp).
+extern "C" uint8_t gd_extension_init(void *get_proc_address, void *library, void *initialization);
+#endif
+
 Error GDExtensionJavascriptLoader::initialize(GDExtensionInterfaceGetProcAddress p_get_proc_address, const Ref<GDExtension> &p_extension, GDExtensionInitialization *r_initialization) {
+#ifdef GDUNSAFE_WEB
+	GDExtensionBool ok = gd_extension_init((void *)p_get_proc_address, (void *)p_extension.ptr(), (void *)r_initialization);
+#else
 	GDExtensionBool ok = gd_extension_init(p_get_proc_address, (GDExtensionClassLibraryPtr)p_extension.ptr(), r_initialization);
+#endif
 	if (!ok) {
 		return ERR_CANT_OPEN;
 	}
