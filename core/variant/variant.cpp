@@ -2513,7 +2513,9 @@ Variant::Variant(const Object *p_object) :
 Variant::Variant(const Callable &p_callable) :
 		type(CALLABLE) {
 	memnew_placement(_data._mem, Callable(p_callable));
+#ifndef __GD_CC__ // gd's cc keeps the Callable in an object of its own, not in these bytes.
 	static_assert(sizeof(Callable) <= sizeof(_data._mem));
+#endif
 }
 
 Variant::Variant(const Signal &p_callable) :

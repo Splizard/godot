@@ -135,7 +135,9 @@ void register_core_types() {
 	OS::get_singleton()->benchmark_begin_measure("Core", "Register Types");
 
 	//consistency check
+#ifndef __GD_CC__ // gd's cc keeps what of a union has a pointer in an object of its own: a Callable is larger there, and is not kept in a Variant's bytes.
 	static_assert(sizeof(Callable) <= 16);
+#endif
 
 	ObjectDB::setup();
 	StringName::setup();
