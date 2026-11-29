@@ -31,8 +31,24 @@ FT_BEGIN_HEADER
 
 
   /* constants are given with units_per_em == 2048 in mind */
+#ifdef __GD_CC__
+  /* compiler.gd (__GD_CC__): the CJK writing system's metrics are read */
+  /* through the Latin hinter's functions too, and a pointer to them as */
+  /* AF_LatinMetrics, a bigger record, is to more than their object.    */
+  /* What every metrics record starts with reads units_per_em instead.  */
+  typedef struct  AF_UnitsMetricsRec_
+  {
+    AF_StyleMetricsRec  root;
+    FT_UInt             units_per_em;
+
+  } AF_UnitsMetricsRec, *AF_UnitsMetrics;
+
+#define AF_LATIN_CONSTANT( metrics, c )                                      \
+  ( ( (c) * (FT_Long)( (AF_UnitsMetrics)(metrics) )->units_per_em ) / 2048 )
+#else
 #define AF_LATIN_CONSTANT( metrics, c )                                      \
   ( ( (c) * (FT_Long)( (AF_LatinMetrics)(metrics) )->units_per_em ) / 2048 )
+#endif
 
 
   /*************************************************************************/

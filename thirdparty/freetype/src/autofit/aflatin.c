@@ -1557,7 +1557,12 @@
   af_latin_hints_compute_segments( AF_GlyphHints  hints,
                                    AF_Dimension   dim )
   {
+#ifdef __GD_CC__
+    /* compiler.gd (__GD_CC__): CJK metrics too, see AF_LATIN_CONSTANT */
+    AF_UnitsMetrics  metrics       = (AF_UnitsMetrics)hints->metrics;
+#else
     AF_LatinMetrics  metrics       = (AF_LatinMetrics)hints->metrics;
+#endif
     AF_AxisHints     axis          = &hints->axis[dim];
     FT_Memory        memory        = hints->memory;
     FT_Error         error         = FT_Err_Ok;
