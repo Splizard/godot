@@ -720,6 +720,49 @@ PackedByteArray OS_Unix::string_to_multibyte(const String &p_encoding, const Str
 	return ret;
 }
 
+#ifdef __GD_CC__
+// compiler.gd (__GD_CC__): a Go program cannot fork, so a process is started
+// with posix_spawnp, which gd's cc has: its standard input, output and error
+// are p_stdio's (if given), the descriptors in p_close are closed in it, and
+// it is in a session of its own if p_setsid is set. The pid, or -1.
+#include <spawn.h>
+extern char **environ;
+
+static pid_t _gd_cc_spawn(const String &p_path, const List<String> &p_arguments, bool p_setsid, const int *p_stdio, const int *p_close, int p_close_count) {
+	Vector<CharString> cs;
+	cs.push_back(p_path.utf8());
+	for (const String &arg : p_arguments) {
+		cs.push_back(arg.utf8());
+	}
+	Vector<char *> args;
+	for (int i = 0; i < cs.size(); i++) {
+		args.push_back((char *)cs[i].get_data());
+	}
+	args.push_back(nullptr);
+
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init(&fa);
+	if (p_stdio) {
+		for (int i = 0; i < 3; i++) {
+			posix_spawn_file_actions_adddup2(&fa, p_stdio[i], i);
+		}
+	}
+	for (int i = 0; i < p_close_count; i++) {
+		posix_spawn_file_actions_addclose(&fa, p_close[i]);
+	}
+	posix_spawnattr_t attr;
+	posix_spawnattr_init(&attr);
+	if (p_setsid) {
+		posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+	}
+	pid_t pid = -1;
+	int err = posix_spawnp(&pid, cs[0].get_data(), &fa, &attr, args.ptrw(), environ);
+	posix_spawnattr_destroy(&attr);
+	posix_spawn_file_actions_destroy(&fa);
+	return err == 0 ? pid : -1;
+}
+#endif
+
 Dictionary OS_Unix::execute_with_pipe(const String &p_path, const List<String> &p_arguments, bool p_blocking) {
 #define CLEAN_PIPES \
 	if (pipe_in[0] >= 0) { \
@@ -763,6 +806,15 @@ Dictionary OS_Unix::execute_with_pipe(const String &p_path, const List<String> &
 	}
 
 	// Create process.
+#ifdef __GD_CC__
+	const int stdio[3] = { pipe_in[0], pipe_out[1], pipe_err[1] };
+	const int to_close[6] = { pipe_in[0], pipe_in[1], pipe_out[0], pipe_out[1], pipe_err[0], pipe_err[1] };
+	pid_t pid = _gd_cc_spawn(p_path, p_arguments, true, stdio, to_close, 6);
+	if (pid < 0) {
+		CLEAN_PIPES
+		ERR_FAIL_V(ret);
+	}
+#else
 	pid_t pid = fork();
 	if (pid < 0) {
 		CLEAN_PIPES
@@ -804,6 +856,7 @@ Dictionary OS_Unix::execute_with_pipe(const String &p_path, const List<String> &
 		fprintf(stderr, "Could not create child process: %s\n", p_path.utf8().get_data());
 		raise(SIGKILL);
 	}
+#endif
 	::close(pipe_in[0]);
 	::close(pipe_out[1]);
 	::close(pipe_err[1]);
@@ -928,6 +981,10 @@ Error OS_Unix::execute(const String &p_path, const List<String> &p_arguments, St
 		return OK;
 	}
 
+#ifdef __GD_CC__
+	pid_t pid = _gd_cc_spawn(p_path, p_arguments, false, nullptr, nullptr, 0);
+	ERR_FAIL_COND_V(pid < 0, ERR_CANT_FORK);
+#else
 	pid_t pid = fork();
 	ERR_FAIL_COND_V(pid < 0, ERR_CANT_FORK);
 
@@ -950,6 +1007,7 @@ Error OS_Unix::execute(const String &p_path, const List<String> &p_arguments, St
 		fprintf(stderr, "Could not create child process: %s\n", p_path.utf8().get_data());
 		raise(SIGKILL);
 	}
+#endif
 
 	int status = 0;
 	const int result = _wait_for_pid_completion(pid, &status, 0);
@@ -965,6 +1023,10 @@ Error OS_Unix::create_process(const String &p_path, const List<String> &p_argume
 	// Don't compile this code at all to avoid undefined references.
 	// Actual virtual call goes to OS_Web.
 	ERR_FAIL_V(ERR_BUG);
+#else
+#ifdef __GD_CC__
+	pid_t pid = _gd_cc_spawn(p_path, p_arguments, true, nullptr, nullptr, 0);
+	ERR_FAIL_COND_V(pid < 0, ERR_CANT_FORK);
 #else
 	pid_t pid = fork();
 	ERR_FAIL_COND_V(pid < 0, ERR_CANT_FORK);
@@ -992,6 +1054,7 @@ Error OS_Unix::create_process(const String &p_path, const List<String> &p_argume
 		fprintf(stderr, "Could not create child process: %s\n", p_path.utf8().get_data());
 		raise(SIGKILL);
 	}
+#endif
 
 	ProcessInfo pi;
 	process_map_mutex.lock();
