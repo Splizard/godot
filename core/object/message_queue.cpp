@@ -266,7 +266,15 @@ Error CallQueue::flush() {
 		switch (message->type & FLAG_MASK) {
 			case TYPE_CALL: {
 				if (target || (message->type & FLAG_NULL_IS_OK)) {
+#ifdef __GD_CC__
+					// compiler.gd (__GD_CC__): a message without arguments has nothing
+					// after it yet. A pointer to a Variant there types those bytes as
+					// one, and a call that is queued while this one runs makes its
+					// Message in them: that change stops the world (GODEBUG=crepairs).
+					Variant *args = message->args ? (Variant *)(message + 1) : nullptr;
+#else
 					Variant *args = (Variant *)(message + 1);
+#endif
 					_call_function(message->callable, args, message->args, message->type & FLAG_SHOW_ERROR);
 				}
 			} break;
@@ -283,7 +291,11 @@ Error CallQueue::flush() {
 			} break;
 		}
 
+#ifdef __GD_CC__
+		if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION && message->args) { // compiler.gd: see TYPE_CALL in flush.
+#else
 		if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION) {
+#endif
 			Variant *args = (Variant *)(message + 1);
 			for (int k = 0; k < message->args; k++) {
 				args[k].~Variant();
@@ -341,7 +353,11 @@ void CallQueue::clear() {
 
 			offset += advance;
 
+#ifdef __GD_CC__
+			if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION && message->args) { // compiler.gd: see TYPE_CALL in flush.
+#else
 			if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION) {
+#endif
 				Variant *args = (Variant *)(message + 1);
 				for (int k = 0; k < message->args; k++) {
 					args[k].~Variant();
@@ -430,7 +446,11 @@ void CallQueue::statistics() {
 
 			offset += advance;
 
+#ifdef __GD_CC__
+			if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION && message->args) { // compiler.gd: see TYPE_CALL in flush.
+#else
 			if ((message->type & FLAG_MASK) != TYPE_NOTIFICATION) {
+#endif
 				Variant *args = (Variant *)(message + 1);
 				for (int k = 0; k < message->args; k++) {
 					args[k].~Variant();
