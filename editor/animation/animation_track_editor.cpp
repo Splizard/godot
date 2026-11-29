@@ -2074,7 +2074,13 @@ AnimationTimelineEdit::AnimationTimelineEdit() {
 	filter_track->set_custom_minimum_size(Vector2(120 * EDSCALE, 0));
 	filter_track->set_placeholder(TTRC("Filter Tracks"));
 	filter_track->set_tooltip_text(TTRC("Filter tracks by entering part of their node name or property."));
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): this is not an AnimationTrackEditor, whose
+	// method only emits this signal, which is the timeline's.
+	filter_track->connect(SceneStringName(text_changed), callable_mp(this, &AnimationTimelineEdit::_on_filter_updated));
+#else
 	filter_track->connect(SceneStringName(text_changed), callable_mp((AnimationTrackEditor *)this, &AnimationTrackEditor::_on_filter_updated));
+#endif
 	filter_track->set_clear_button_enabled(true);
 	filter_track->hide();
 	add_track_hb->add_child(filter_track);
@@ -5180,6 +5186,12 @@ bool AnimationTrackEditor::can_add_reset_key() const {
 	return false;
 }
 
+#ifdef __GD_CC__
+void AnimationTimelineEdit::_on_filter_updated(const String &p_filter) {
+	emit_signal(SNAME("filter_changed"));
+}
+
+#endif
 void AnimationTrackEditor::_on_filter_updated(const String &p_filter) {
 	emit_signal(SNAME("filter_changed"));
 }
