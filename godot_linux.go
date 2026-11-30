@@ -1,9 +1,11 @@
 //go:build linux && amd64
 
 // Package godot is the Godot engine, as compiler.gd builds it (doc/gd/cc.md
-// there: //go:cc). Its editor has all the modules that build.
+// there: //go:cc), with all the modules that build. It is the editor (see
+// godot_linux_editor.go), or with the tag template_release what a program that
+// is exported has.
 
-//go:cc flags -DTOOLS_ENABLED -DDEBUG_ENABLED -DNDEBUG -DENGINE_UPDATE_CHECK_ENABLED -DNO_EDITOR_SPLASH
+//go:cc flags -DNDEBUG
 //go:cc flags -DSOWRAP_ENABLED -DTOUCH_ENABLED -DFONTCONFIG_ENABLED -DALSA_ENABLED -DALSAMIDI_ENABLED
 //go:cc flags -DPULSEAUDIO_ENABLED -D_REENTRANT -DDBUS_ENABLED -DSPEECHD_ENABLED -DXKB_ENABLED -DUDEV_ENABLED
 //go:cc flags -DSDL_ENABLED -DLINUXBSD_ENABLED -DUNIX_ENABLED -D_FILE_OFFSET_BITS=64 -DX11_ENABLED
@@ -40,7 +42,7 @@
 //go:cc flags -Ithirdparty/libktx/lib -Ithirdparty/libktx/utils -Ithirdparty/libktx/include -Ithirdparty/ufbx
 //go:cc flags -Ithirdparty/graphite/include -Ithirdparty/icu4c/common -Ithirdparty/icu4c/i18n
 //go:cc flags -Ithirdparty/graphite/src -Ithirdparty/icu4c
-//go:cc flags -D__x86_64__ -- core/config/engine.cpp core/os/os.cpp platform/linuxbsd/export/export_plugin.cpp
+//go:cc flags -D__x86_64__ -- core/config/engine.cpp core/os/os.cpp
 //go:cc undef
 //go:cc extern gd_on_*
 
@@ -56,53 +58,37 @@
 //go:cc files drivers/unix/*.cpp
 //go:cc files drivers/vulkan/rendering_shader_container_vulkan.cpp drivers/vulkan/vulkan_hooks.cpp
 //go:cc files drivers/wasapi/audio_driver_wasapi.cpp drivers/windows/*.cpp drivers/winmidi/midi_driver_winmidi.cpp
-//go:cc files editor/*.cpp editor/animation/*.cpp editor/asset_library/*.cpp editor/audio/*.cpp
-//go:cc files editor/debugger/*.cpp editor/debugger/debug_adapter/*.cpp editor/doc/*.cpp editor/docks/*.cpp
-//go:cc files editor/export/*.cpp editor/file_system/*.cpp editor/gui/*.cpp editor/import/*.cpp
-//go:cc files editor/import/3d/*.cpp editor/inspector/*.cpp editor/plugins/*.cpp editor/project_manager/*.cpp
-//go:cc files editor/project_upgrade/*.cpp editor/run/*.cpp editor/scene/*.cpp editor/scene/2d/*.cpp
-//go:cc files editor/scene/2d/physics/*.cpp editor/scene/2d/tiles/*.cpp editor/scene/3d/*.cpp
-//go:cc files editor/scene/3d/gizmos/*.cpp editor/scene/3d/gizmos/physics/*.cpp
-//go:cc files editor/scene/3d/physics/physical_bone_3d_editor_plugin.cpp editor/scene/gui/*.cpp
-//go:cc files editor/scene/texture/*.cpp editor/script/*.cpp editor/settings/*.cpp
-//go:cc files editor/settings/gdextension/project_settings_gdextension.cpp editor/shader/*.cpp
-//go:cc files editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.cpp editor/themes/*.cpp
-//go:cc files editor/translations/*.cpp !editor/translations/doc_translations.gen.cpp editor/version_control/*.cpp
-//go:cc files main/*.cpp modules/astcenc/*.cpp modules/basis_universal/register_types.cpp
+//go:cc files compiler_gd/gdunsafe.cpp main/*.cpp modules/astcenc/*.cpp modules/basis_universal/register_types.cpp
 //go:cc files modules/bcdec/register_types.cpp modules/betsy/*.cpp modules/bmp/*.cpp
 //go:cc files modules/camera/camera_win.cpp modules/camera/register_types.cpp
-//go:cc files modules/csg/*.cpp !modules/csg/csg_shape.cpp modules/csg/editor/csg_gizmos.cpp modules/cvtt/*.cpp
-//go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp modules/fbx/editor/*.cpp
-//go:cc files modules/gdscript/*.cpp !modules/gdscript/gdscript_tokenizer_buffer.cpp modules/gdscript/editor/*.cpp
-//go:cc files modules/gdscript/language_server/*.cpp modules/gdscript/tests/test_gdscript.cpp modules/gltf/*.cpp
-//go:cc files modules/gltf/editor/*.cpp modules/gltf/extensions/*.cpp modules/gltf/extensions/physics/*.cpp
+//go:cc files modules/csg/*.cpp !modules/csg/csg_shape.cpp modules/cvtt/*.cpp
+//go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp
+//go:cc files modules/gdscript/*.cpp !modules/gdscript/gdscript_tokenizer_buffer.cpp
+//go:cc files modules/gltf/*.cpp
+//go:cc files modules/gltf/extensions/*.cpp modules/gltf/extensions/physics/*.cpp
 //go:cc files modules/gltf/structures/*.cpp modules/godot_physics_2d/*.cpp modules/godot_physics_3d/*.cpp
 //go:cc files modules/godot_physics_3d/joints/*.cpp modules/gridmap/*.cpp
-//go:cc files modules/gridmap/editor/grid_map_editor_plugin.cpp modules/hdr/*.cpp modules/interactive_music/*.cpp
-//go:cc files modules/interactive_music/editor/audio_stream_interactive_editor_plugin.cpp
+//go:cc files modules/hdr/*.cpp modules/interactive_music/*.cpp
 //go:cc files modules/jolt_physics/jolt_project_settings.cpp modules/jolt_physics/register_types.cpp
 //go:cc files modules/jolt_physics/misc/jolt_math_funcs.cpp modules/jpg/*.cpp modules/jsonrpc/*.cpp
 //go:cc files modules/ktx/register_types.cpp modules/lightmapper_rd/*.cpp modules/meshoptimizer/register_types.cpp
-//go:cc files modules/mobile_vr/*.cpp modules/mono/*.cpp !modules/mono/csharp_script.cpp modules/mono/editor/*.cpp
-//go:cc files modules/mono/glue/runtime_interop.cpp modules/mono/mono_gd/*.cpp modules/mono/utils/*.cpp
+//go:cc files modules/mobile_vr/*.cpp
 //go:cc files modules/mp3/*.cpp !modules/mp3/audio_stream_mp3.cpp modules/multiplayer/*.cpp
-//go:cc files modules/multiplayer/editor/*.cpp modules/navigation_2d/*.cpp modules/navigation_2d/2d/*.cpp
-//go:cc files modules/navigation_2d/editor/*.cpp modules/navigation_3d/*.cpp modules/navigation_3d/3d/*.cpp
-//go:cc files modules/navigation_3d/editor/*.cpp modules/noise/*.cpp !modules/noise/fastnoise_lite.cpp
-//go:cc files modules/noise/editor/noise_editor_plugin.cpp modules/objectdb_profiler/*.cpp
-//go:cc files modules/objectdb_profiler/editor/*.cpp modules/objectdb_profiler/editor/data_viewers/*.cpp
+//go:cc files modules/navigation_2d/*.cpp modules/navigation_2d/2d/*.cpp
+//go:cc files modules/navigation_3d/*.cpp modules/navigation_3d/3d/*.cpp
+//go:cc files modules/noise/*.cpp !modules/noise/fastnoise_lite.cpp
 //go:cc files modules/ogg/*.cpp modules/openxr/*.cpp !modules/openxr/openxr_api.cpp modules/openxr/action_map/*.cpp
-//go:cc files modules/openxr/editor/*.cpp modules/openxr/extensions/*.cpp
+//go:cc files modules/openxr/extensions/*.cpp
 //go:cc files modules/openxr/extensions/platform/openxr_d3d12_extension.cpp modules/openxr/extensions/platform/openxr_vulkan_extension.cpp
 //go:cc files modules/openxr/extensions/spatial_entities/*.cpp modules/openxr/scene/*.cpp modules/raycast/*.cpp
-//go:cc files modules/tga/*.cpp modules/theora/*.cpp modules/theora/editor/movie_writer_ogv.cpp
+//go:cc files modules/tga/*.cpp modules/theora/*.cpp
 //go:cc files modules/tinyexr/*.cpp modules/upnp/*.cpp modules/vhacd/register_types.cpp modules/visual_shader/*.cpp
-//go:cc files modules/visual_shader/editor/*.cpp modules/visual_shader/vs_nodes/*.cpp modules/vorbis/*.cpp
+//go:cc files modules/visual_shader/vs_nodes/*.cpp modules/vorbis/*.cpp
 //go:cc files modules/webp/*.cpp modules/webrtc/*.cpp modules/webxr/*.cpp modules/xatlas_unwrap/register_types.cpp
-//go:cc files modules/zip/*.cpp platform/android/api/*.cpp platform/android/export/*.cpp platform/ios/api/api.cpp
-//go:cc files platform/ios/export/*.cpp platform/macos/export/*.cpp platform/visionos/api/api.cpp
-//go:cc files platform/visionos/export/*.cpp platform/web/api/api.cpp platform/web/export/*.cpp
-//go:cc files platform/windows/export/*.cpp scene/*.cpp scene/2d/*.cpp scene/2d/navigation/*.cpp
+//go:cc files modules/zip/*.cpp platform/android/api/*.cpp platform/ios/api/api.cpp
+//go:cc files platform/visionos/api/api.cpp
+//go:cc files platform/web/api/api.cpp
+//go:cc files scene/*.cpp scene/2d/*.cpp scene/2d/navigation/*.cpp
 //go:cc files scene/2d/physics/*.cpp scene/2d/physics/joints/*.cpp scene/3d/*.cpp scene/3d/navigation/*.cpp
 //go:cc files scene/3d/physics/*.cpp scene/3d/physics/joints/*.cpp scene/3d/xr/*.cpp scene/animation/*.cpp
 //go:cc files scene/audio/*.cpp scene/debugger/*.cpp scene/gui/*.cpp scene/main/*.cpp scene/resources/*.cpp
@@ -133,7 +119,7 @@
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- compiler_gd/shadow/modules/register_module_types.gen.cpp core/crypto/crypto_core.cpp
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- modules/mbedtls/*.cpp
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- thirdparty/mbedtls/library/*.c !thirdparty/mbedtls/library/godot_core_mbedtls_platform.c
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/*.c platform/linuxbsd/*.cpp platform/linuxbsd/export/*.cpp
+//go:cc files -USDL_ENABLED -- platform/linuxbsd/*.c platform/linuxbsd/*.cpp
 //go:cc files -USDL_ENABLED -- platform/linuxbsd/wayland/*.cpp !platform/linuxbsd/wayland/detect_prime_egl.cpp
 //go:cc files -USDL_ENABLED -- platform/linuxbsd/wayland/dynwrappers/*.c platform/linuxbsd/wayland/protocol/*.c
 //go:cc files -USDL_ENABLED -- platform/linuxbsd/x11/*.cpp !platform/linuxbsd/x11/detect_prime_x11.cpp
@@ -144,7 +130,7 @@
 //go:cc files -DBROTLI_BUILD_PORTABLE -- thirdparty/brotli/common/*.c thirdparty/brotli/dec/*.c
 //go:cc files -DPCRE2_CODE_UNIT_WIDTH=0 -- modules/regex/register_types.cpp
 //go:cc files -DGLAD_GLX_NO_X11= -- thirdparty/glad/glx.c
-//go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/*.cpp modules/websocket/editor/editor_debugger_server_websocket.cpp
+//go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/*.cpp
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- thirdparty/wslay/*.c
 //go:cc files -USDL_ENABLED -include compiler_gd/nofork.h -- platform/linuxbsd/wayland/detect_prime_egl.cpp platform/linuxbsd/x11/detect_prime_x11.cpp
 //go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/autofit/autofit.c

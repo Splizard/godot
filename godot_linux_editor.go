@@ -1,0 +1,44 @@
+//go:build linux && amd64 && !template_release
+
+// The editor, and what only a build of it has.
+
+//go:cc flags -DTOOLS_ENABLED -DDEBUG_ENABLED -DENGINE_UPDATE_CHECK_ENABLED -DNO_EDITOR_SPLASH
+//go:cc flags -D__x86_64__ -- platform/linuxbsd/export/export_plugin.cpp
+
+//go:cc files editor/*.cpp editor/animation/*.cpp editor/asset_library/*.cpp editor/audio/*.cpp
+//go:cc files editor/debugger/*.cpp editor/debugger/debug_adapter/*.cpp editor/doc/*.cpp editor/docks/*.cpp
+//go:cc files editor/export/*.cpp editor/file_system/*.cpp editor/gui/*.cpp editor/import/*.cpp
+//go:cc files editor/import/3d/*.cpp editor/inspector/*.cpp editor/plugins/*.cpp editor/project_manager/*.cpp
+//go:cc files editor/project_upgrade/*.cpp editor/run/*.cpp editor/scene/*.cpp editor/scene/2d/*.cpp
+//go:cc files editor/scene/2d/physics/*.cpp editor/scene/2d/tiles/*.cpp editor/scene/3d/*.cpp
+//go:cc files editor/scene/3d/gizmos/*.cpp editor/scene/3d/gizmos/physics/*.cpp
+//go:cc files editor/scene/3d/physics/physical_bone_3d_editor_plugin.cpp editor/scene/gui/*.cpp
+//go:cc files editor/scene/texture/*.cpp editor/script/*.cpp editor/settings/*.cpp
+//go:cc files editor/settings/gdextension/project_settings_gdextension.cpp editor/shader/*.cpp
+//go:cc files editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.cpp editor/themes/*.cpp
+//go:cc files editor/translations/*.cpp !editor/translations/doc_translations.gen.cpp editor/version_control/*.cpp
+//go:cc files modules/csg/editor/csg_gizmos.cpp
+//go:cc files modules/fbx/editor/*.cpp
+//go:cc files modules/gdscript/editor/*.cpp
+//go:cc files modules/gdscript/language_server/*.cpp modules/gdscript/tests/test_gdscript.cpp
+//go:cc files modules/gltf/editor/*.cpp
+//go:cc files modules/gridmap/editor/grid_map_editor_plugin.cpp
+//go:cc files modules/interactive_music/editor/audio_stream_interactive_editor_plugin.cpp
+//go:cc files modules/mono/*.cpp !modules/mono/csharp_script.cpp modules/mono/editor/*.cpp
+//go:cc files modules/mono/glue/runtime_interop.cpp modules/mono/mono_gd/*.cpp modules/mono/utils/*.cpp
+//go:cc files modules/multiplayer/editor/*.cpp
+//go:cc files modules/navigation_2d/editor/*.cpp
+//go:cc files modules/navigation_3d/editor/*.cpp
+//go:cc files modules/noise/editor/noise_editor_plugin.cpp modules/objectdb_profiler/*.cpp
+//go:cc files modules/objectdb_profiler/editor/*.cpp modules/objectdb_profiler/editor/data_viewers/*.cpp
+//go:cc files modules/openxr/editor/*.cpp
+//go:cc files modules/theora/editor/movie_writer_ogv.cpp
+//go:cc files modules/visual_shader/editor/*.cpp
+//go:cc files platform/android/export/*.cpp
+//go:cc files platform/ios/export/*.cpp platform/macos/export/*.cpp
+//go:cc files platform/visionos/export/*.cpp platform/web/export/*.cpp
+//go:cc files platform/windows/export/*.cpp
+//go:cc files -USDL_ENABLED -- platform/linuxbsd/export/*.cpp
+//go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/editor/editor_debugger_server_websocket.cpp
+
+package godot
