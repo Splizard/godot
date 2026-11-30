@@ -99,17 +99,7 @@ const Engine = (function () {
 								headers: [["content-type", "application/wasm"]],
 							});
 							Godot(me.config.getModuleConfig(loadPath, cloned)).then(function (module) {
-								window.GD = {};
-								for (const key in module) {
-									if (key.startsWith("gd_")) {
-										window.GD[key.slice(3)] = module[key];
-									}
-								}
-								module.gdextension_javascript_set_get_proc_address(function (name) {
-									return module["gdextension_" + name];
-								});
-
-								// Load Go WASM with direct access to Godot's gd_* exports
+								// Load the Go program, which imports graphics.gd's gd.h from the engine's exports
 								const go = new Go();
 								go.importObject.gd = {};
 								// Cross-memory copy: Go WASM memory → Godot WASM memory (single JS call)
@@ -129,139 +119,45 @@ const Engine = (function () {
 									for (var i = 0; i < goImportList.length; i++) {
 										var imp = goImportList[i];
 										if (imp.module !== "gd") continue;
-										// Prefer raw WASM exports (EMSCRIPTEN_KEEPALIVE puts them on module directly):
-										// graphics.gd's gd.h by its own name, or the earlier interface's wasm_gd_ forwarders.
-										var rawFn = module["_" + imp.name] || module["_wasm_gd_" + imp.name];
+										// each of gd.h's functions is exported under its own name.
+										var rawFn = module["_" + imp.name];
 										if (rawFn) {
 											go.importObject.gd[imp.name] = rawFn;
-										} else if (module["gd_" + imp.name]) {
-											// Fallback to embind wrapper with >>> 0 unsigned fixup
-											go.importObject.gd[imp.name] = (function (fn) {
-												return function () {
-													var a = arguments;
-													switch (a.length) {
-														case 0:
-															return fn();
-														case 1:
-															return fn(a[0] >>> 0);
-														case 2:
-															return fn(a[0] >>> 0, a[1] >>> 0);
-														case 3:
-															return fn(a[0] >>> 0, a[1] >>> 0, a[2] >>> 0);
-														case 4:
-															return fn(a[0] >>> 0, a[1] >>> 0, a[2] >>> 0, a[3] >>> 0);
-														case 5:
-															return fn(
-																a[0] >>> 0,
-																a[1] >>> 0,
-																a[2] >>> 0,
-																a[3] >>> 0,
-																a[4] >>> 0,
-															);
-														case 6:
-															return fn(
-																a[0] >>> 0,
-																a[1] >>> 0,
-																a[2] >>> 0,
-																a[3] >>> 0,
-																a[4] >>> 0,
-																a[5] >>> 0,
-															);
-													}
-												};
-											})(module["gd_" + imp.name]);
 										}
-									}
-									// Ring flush JS fallback (used when Godot lacks the C++ raw export)
-									var importsRingFlush = goImportList.some(function (imp) {
-										return imp.module === "gd" && imp.name === "ring_flush";
-									});
-									if (importsRingFlush && !go.importObject.gd.ring_flush) {
-										console.warn("ring_flush: using JS fallback (rebuild Godot for native path)");
-										var ptrcall =
-											module["_wasm_gd_object_unsafe_call"] || module.gd_object_unsafe_call;
-										// Go WASM uses 8-byte uintptr: Object(0,8) Method(8,8) Shape(16,8) Args(24,256)
-										go.importObject.gd.ring_flush = function (ring_base, entry_stride, tail, head) {
-											var h32 = module.HEAPU32;
-											for (var i = tail >>> 0; i !== head >>> 0; i = (i + 1) >>> 0) {
-												var base = (ring_base + (i & 0xff) * entry_stride) >>> 0;
-												var b = base >>> 2;
-												ptrcall(
-													h32[b],
-													h32[b + 2],
-													0,
-													h32[b + 5],
-													h32[b + 4],
-													(base + 24) >>> 0,
-												);
-											}
-										};
 									}
 									WebAssembly.instantiate(goModule, go.importObject).then(function (instance) {
 										window.GDExtension = {
 											"res://library.gdextension": {},
 										};
 										go.run(instance);
-										// Wire all Go WASM exports as GO callbacks,
-										// bypassing js.FuncOf runtime overhead.
-										// Each wrapper calls resume() after the export
-										// to drive the Go goroutine scheduler.
 										var exports = go._inst.exports;
 										var resume = exports.resume;
 										// graphics.gd's gd.h: each gd_on_* callback is a function pointer
 										// the engine calls through, set to the Go export of that name. The
 										// callbacks that drive the program (start-up and frames) resume
 										// Go's scheduler after they return, the others are called directly.
-										if (module["_gd_on_engine_init_set"]) {
-											var resumed = {
-												gd_on_engine_init: "vi",
-												gd_on_engine_exit: "vi",
-												gd_on_first_frame: "v",
-												gd_on_every_frame: "v",
-												gd_on_final_frame: "v",
-											};
-											for (var name in exports) {
-												var set = module["_" + name + "_set"];
-												if (!name.startsWith("gd_on_") || !set) continue;
-												var fn = exports[name];
-												if (resumed[name]) {
-													fn = (function (f) {
-														return function () {
-															var r = f.apply(null, arguments);
-															resume();
-															return r;
-														};
-													})(fn);
-													set(module.addFunction(fn, resumed[name]));
-												} else {
-													set(module.addFunction(fn));
-												}
-											}
-										}
-										for (var key in exports) {
-											if (key.startsWith("gd_on_")) {
-												(function (fn) {
-													GD[key.substring(3)] = function () {
-														var r = fn.apply(null, arguments);
+										var resumed = {
+											gd_on_engine_init: "vi",
+											gd_on_engine_exit: "vi",
+											gd_on_first_frame: "v",
+											gd_on_every_frame: "v",
+											gd_on_final_frame: "v",
+										};
+										for (var name in exports) {
+											var set = module["_" + name + "_set"];
+											if (!name.startsWith("gd_on_") || !set) continue;
+											var fn = exports[name];
+											if (resumed[name]) {
+												fn = (function (f) {
+													return function () {
+														var r = f.apply(null, arguments);
 														resume();
 														return r;
 													};
-												})(exports[key]);
-											}
-										}
-										// Hot-path callbacks use direct WASM export
-										// without resume() to avoid allocation overhead.
-										for (var key in exports) {
-											if (
-												key.startsWith("gd_on_") &&
-												key !== "gd_on_engine_init" &&
-												key !== "gd_on_engine_exit" &&
-												key !== "gd_on_first_frame" &&
-												key !== "gd_on_every_frame" &&
-												key !== "gd_on_final_frame" &&
-												key !== "gd_on_init"
-											) {
-												GD[key.substring(3)] = exports[key];
+												})(fn);
+												set(module.addFunction(fn, resumed[name]));
+											} else {
+												set(module.addFunction(fn));
 											}
 										}
 										const paths = me.config.persistentPaths;
