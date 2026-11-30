@@ -140,6 +140,15 @@ void _vorbis_block_ripcord(vorbis_block *vb){
     vb->totaluse=0;
   }
 
+#ifdef __GD_CC__
+  /* The block's memory is used for other types by each packet: what
+     this gives is memory that no type has been stored in yet. */
+  if(vb->localstore && vb->localtop){
+    _ogg_free(vb->localstore);
+    vb->localstore=_ogg_malloc(vb->localalloc);
+  }
+#endif
+
   /* pull the ripcord */
   vb->localtop=0;
   vb->reap=NULL;
