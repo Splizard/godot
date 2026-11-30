@@ -73,6 +73,13 @@ public:
 };
 
 class GodotPinJoint2D : public GodotJoint2D {
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody2D *_arr[2] = { nullptr, nullptr };
+	GodotBody2D *&A = _arr[0];
+	GodotBody2D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody2D *A;
@@ -81,6 +88,7 @@ class GodotPinJoint2D : public GodotJoint2D {
 
 		GodotBody2D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	Transform2D M;
 	Vector2 rA, rB;
@@ -118,6 +126,13 @@ public:
 };
 
 class GodotGrooveJoint2D : public GodotJoint2D {
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody2D *_arr[2] = { nullptr, nullptr };
+	GodotBody2D *&A = _arr[0];
+	GodotBody2D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody2D *A;
@@ -126,6 +141,7 @@ class GodotGrooveJoint2D : public GodotJoint2D {
 
 		GodotBody2D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	Vector2 A_groove_1;
 	Vector2 A_groove_2;
@@ -152,6 +168,13 @@ public:
 };
 
 class GodotDampedSpringJoint2D : public GodotJoint2D {
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody2D *_arr[2] = { nullptr, nullptr };
+	GodotBody2D *&A = _arr[0];
+	GodotBody2D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody2D *A;
@@ -160,6 +183,7 @@ class GodotDampedSpringJoint2D : public GodotJoint2D {
 
 		GodotBody2D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	Vector2 anchor_A;
 	Vector2 anchor_B;

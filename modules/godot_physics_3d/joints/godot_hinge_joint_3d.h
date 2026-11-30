@@ -53,6 +53,13 @@ subject to the following restrictions:
 */
 
 class GodotHingeJoint3D : public GodotJoint3D {
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody3D *_arr[2] = {};
+	GodotBody3D *&A = _arr[0];
+	GodotBody3D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody3D *A;
@@ -61,6 +68,7 @@ class GodotHingeJoint3D : public GodotJoint3D {
 
 		GodotBody3D *_arr[2] = {};
 	};
+#endif
 
 	GodotJacobianEntry3D m_jac[3]; //3 orthogonal linear constraints
 	GodotJacobianEntry3D m_jacAng[3]; //2 orthogonal angular constraints+ 1 for limit/motor

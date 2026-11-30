@@ -60,6 +60,13 @@ class GodotConeTwistJoint3D : public GodotJoint3D {
 public:
 #endif
 
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody3D *_arr[2] = { nullptr, nullptr };
+	GodotBody3D *&A = _arr[0];
+	GodotBody3D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody3D *A;
@@ -68,6 +75,7 @@ public:
 
 		GodotBody3D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	GodotJacobianEntry3D m_jac[3] = {}; //3 orthogonal linear constraints
 

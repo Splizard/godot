@@ -37,6 +37,13 @@ class GodotBodyPair2D : public GodotConstraint2D {
 	enum {
 		MAX_CONTACTS = 2
 	};
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody2D *_arr[2] = { nullptr, nullptr };
+	GodotBody2D *&A = _arr[0];
+	GodotBody2D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody2D *A;
@@ -45,6 +52,7 @@ class GodotBodyPair2D : public GodotConstraint2D {
 
 		GodotBody2D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	int shape_A = 0;
 	int shape_B = 0;

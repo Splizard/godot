@@ -140,6 +140,13 @@ public:
 
 class GodotGeneric6DOFJoint3D : public GodotJoint3D {
 protected:
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): a member of a union that has pointers is an object
+	// of its own, so A and B would not be in the _arr that the constraint has.
+	GodotBody3D *_arr[2] = { nullptr, nullptr };
+	GodotBody3D *&A = _arr[0];
+	GodotBody3D *&B = _arr[1];
+#else
 	union {
 		struct {
 			GodotBody3D *A;
@@ -148,6 +155,7 @@ protected:
 
 		GodotBody3D *_arr[2] = { nullptr, nullptr };
 	};
+#endif
 
 	//! relative_frames
 	//!@{
