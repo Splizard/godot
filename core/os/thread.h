@@ -110,6 +110,9 @@ private:
 	static inline SafeFlag is_main_thread_assigned{ false };
 	static SafeNumeric<uint64_t> id_counter;
 	static thread_local ID caller_id;
+#ifdef __GD_CC__
+	static thread_local bool started_by_engine;
+#endif
 	THREADING_NAMESPACE::thread thread;
 
 	static void callback(ID p_caller_id, const Settings &p_settings, Thread::Callback p_callback, void *p_userdata);
@@ -127,6 +130,10 @@ public:
 	// get the ID of the main thread
 	_FORCE_INLINE_ static ID get_main_id() { return MAIN_ID; }
 
+#ifdef __GD_CC__
+	// A goroutine of the program's that calls the engine is none of its threads.
+	_FORCE_INLINE_ static bool is_engine_thread() { return started_by_engine; }
+#endif
 	_FORCE_INLINE_ static bool is_main_thread() { return caller_id == MAIN_ID; } // Gain a tiny bit of perf here because there is no need to validate caller_id here, because only main thread will be set as 1.
 	static void make_main_thread();
 	static void release_main_thread();

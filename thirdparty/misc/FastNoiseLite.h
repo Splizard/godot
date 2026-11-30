@@ -397,7 +397,11 @@ public:
 
 private:
     template <typename T>
+#ifdef __GD_CC__
+    struct Arguments_must_be_floating_point_values {}; // its specializations come after the uses of them
+#else
     struct Arguments_must_be_floating_point_values;
+#endif
 
     enum TransformType3D
     {

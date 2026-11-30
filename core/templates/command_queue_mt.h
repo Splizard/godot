@@ -110,7 +110,13 @@ class CommandQueueMT {
 	inline static thread_local bool flushing = false;
 
 	BinaryMutex mutex;
+#ifdef __GD_CC__
+	// each an object of its own, as memory that commands of any type are copied
+	// to is not any of their types.
+	LocalVector<CommandBase *> command_mem;
+#else
 	LocalVector<uint8_t> command_mem;
+#endif
 	ConditionVariable sync_cond_var;
 	uint32_t sync_head = 0;
 	uint32_t sync_tail = 0;
@@ -121,6 +127,10 @@ class CommandQueueMT {
 
 	template <typename T, typename... Args>
 	_FORCE_INLINE_ void create_command(Args &&...p_args) {
+#ifdef __GD_CC__
+		command_mem.push_back(memnew(T(std::forward<Args>(p_args)...)));
+		pending.store(true);
+#else
 		// alloc size is size+T+safeguard
 		constexpr uint64_t alloc_size = ((sizeof(T) + 8U - 1U) & ~(8U - 1U));
 		static_assert(alloc_size < UINT32_MAX, "Type too large to fit in the command queue.");
@@ -131,6 +141,7 @@ class CommandQueueMT {
 		void *cmd = &command_mem[size + sizeof(uint64_t)];
 		memnew_placement(cmd, T(std::forward<Args>(p_args)...));
 		pending.store(true);
+#endif
 	}
 
 	template <typename T, bool NeedsSync, typename... Args>
@@ -175,9 +186,15 @@ class CommandQueueMT {
 			return;
 		}
 
+#ifndef __GD_CC__
 		alignas(uint64_t) char cmd_local_mem[MAX_COMMAND_SIZE];
+#endif
 
 		while (flush_read_ptr < command_mem.size()) {
+#ifdef __GD_CC__
+			CommandBase *cmd_local = command_mem[flush_read_ptr];
+			const uint64_t size = 1;
+#else
 			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
 			flush_read_ptr += sizeof(uint64_t);
 
@@ -187,6 +204,7 @@ class CommandQueueMT {
 			CommandBase *cmd_original = reinterpret_cast<CommandBase *>(&command_mem[flush_read_ptr]);
 			CommandBase *cmd_local = reinterpret_cast<CommandBase *>(cmd_local_mem);
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
+#endif
 
 			lock.temp_unlock();
 			cmd_local->call();
@@ -199,7 +217,11 @@ class CommandQueueMT {
 				lock.temp_relock();
 			}
 
+#ifdef __GD_CC__
+			memdelete(cmd_local);
+#else
 			cmd_local->~CommandBase();
+#endif
 
 			flush_read_ptr += size;
 		}

@@ -59,7 +59,7 @@
 //go:cc files drivers/vulkan/rendering_shader_container_vulkan.cpp drivers/vulkan/vulkan_hooks.cpp
 //go:cc files drivers/wasapi/audio_driver_wasapi.cpp drivers/windows/*.cpp drivers/winmidi/midi_driver_winmidi.cpp
 //go:cc files compiler_gd/gdunsafe.cpp main/*.cpp modules/astcenc/*.cpp modules/basis_universal/register_types.cpp
-//go:cc files modules/bcdec/register_types.cpp modules/betsy/*.cpp modules/bmp/*.cpp
+//go:cc files modules/bcdec/*.cpp modules/betsy/*.cpp modules/bmp/*.cpp
 //go:cc files modules/camera/camera_win.cpp modules/camera/register_types.cpp
 //go:cc files modules/csg/*.cpp !modules/csg/csg_shape.cpp modules/cvtt/*.cpp
 //go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp
@@ -73,10 +73,11 @@
 //go:cc files modules/jolt_physics/misc/jolt_math_funcs.cpp modules/jpg/*.cpp modules/jsonrpc/*.cpp
 //go:cc files modules/ktx/register_types.cpp modules/lightmapper_rd/*.cpp modules/meshoptimizer/register_types.cpp
 //go:cc files modules/mobile_vr/*.cpp
-//go:cc files modules/mp3/*.cpp !modules/mp3/audio_stream_mp3.cpp modules/multiplayer/*.cpp
+//go:cc files modules/multiplayer/*.cpp
+//go:cc files -DDR_MP3_ONLY_MP3 -- modules/mp3/*.cpp
 //go:cc files modules/navigation_2d/*.cpp modules/navigation_2d/2d/*.cpp
 //go:cc files modules/navigation_3d/*.cpp modules/navigation_3d/3d/*.cpp
-//go:cc files modules/noise/*.cpp !modules/noise/fastnoise_lite.cpp
+//go:cc files modules/noise/*.cpp
 //go:cc files modules/ogg/*.cpp modules/openxr/*.cpp !modules/openxr/openxr_api.cpp modules/openxr/action_map/*.cpp
 //go:cc files modules/openxr/extensions/*.cpp
 //go:cc files modules/openxr/extensions/platform/openxr_d3d12_extension.cpp modules/openxr/extensions/platform/openxr_vulkan_extension.cpp

@@ -13,10 +13,19 @@
 #include "core/extension/gdextension_interface.gen.h"
 #include "core/extension/godot_instance.h"
 #include "core/extension/libgodot.h"
+#include "core/io/file_access.h"
+#include "core/io/image.h"
+#include "core/io/xml_parser.h"
+#include "core/object/class_db.h"
 #include "core/object/method_bind.h"
 #include "core/object/ref_counted.h"
+#include "core/object/script_instance.h"
+#include "core/object/script_language.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/callable.h"
+#include "core/variant/variant_internal.h"
 
 extern "C" {
 
@@ -51,6 +60,30 @@ bool gd_on_callable_equal(uint64_t a, uint64_t b);
 bool gd_on_callable_less_than(uint64_t a, uint64_t b);
 bool gd_on_callable_to_string(uint64_t id, String *result);
 int64_t gd_on_callable_argument_count(uint64_t id);
+
+uint64_t gd_on_association_created(Object *object);
+void gd_on_association_removed(uint64_t association);
+bool gd_on_association_reference(uint64_t association, bool increment);
+
+bool gd_on_script_is_category(uint64_t instance, void *info);
+Object *gd_on_script_get_owner(uint64_t instance);
+void gd_on_script_get_property_state(uint64_t instance, void *add);
+uint32_t gd_on_script_get_property_type(uint64_t instance, const StringName *property, bool *valid);
+bool gd_on_script_set_fallback(uint64_t instance, const StringName *property, const Variant *value);
+bool gd_on_script_get_fallback(uint64_t instance, const StringName *property, Variant *result);
+void *gd_on_script_get_method_list(uint64_t instance);
+bool gd_on_script_reference(uint64_t instance, bool increment);
+bool gd_on_script_has_method(uint64_t instance, const StringName *method);
+int64_t gd_on_script_method_argument_count(uint64_t instance, const StringName *method);
+void gd_on_script_call(uint64_t instance, const StringName *method, int64_t count, const Variant **args, Variant *result, GDExtensionCallError *err);
+Object *gd_on_script_get(uint64_t instance);
+bool gd_on_script_is_placeholder(uint64_t instance);
+Object *gd_on_script_get_language(uint64_t instance);
+
+void gd_on_editor_classes_used(PackedStringArray *classes);
+
+void gd_on_task(uint64_t id);
+void gd_on_group_task(uint64_t id, uint32_t index);
 }
 
 // An id is an integer, which the engine keeps as a pointer.
@@ -72,6 +105,8 @@ static void gd_first_frame() { gd_on_first_frame(); }
 static void gd_every_frame() { gd_on_every_frame(); }
 static void gd_final_frame() { gd_on_final_frame(); }
 
+static void gd_classes_used(GDExtensionTypePtr classes) { gd_on_editor_classes_used((PackedStringArray *)classes); }
+
 static GDExtensionBool gd_entry(GDExtensionInterfaceGetProcAddress get_proc_address, GDExtensionClassLibraryPtr library, GDExtensionInitialization *initialization) {
 	gd_library = library;
 	initialization->minimum_initialization_level = GDEXTENSION_INITIALIZATION_CORE;
@@ -83,6 +118,7 @@ static GDExtensionBool gd_entry(GDExtensionInterfaceGetProcAddress get_proc_addr
 	callbacks.frame_func = gd_every_frame;
 	callbacks.shutdown_func = gd_final_frame;
 	gd_interface<GDExtensionInterfaceRegisterMainLoopCallbacks>("register_main_loop_callbacks")(library, &callbacks);
+	gd_interface<GDExtensionInterfaceEditorRegisterGetClassesUsedCallback>("editor_register_get_classes_used_callback")(library, gd_classes_used);
 	return true;
 }
 
@@ -198,6 +234,8 @@ struct gd_methods {
 	StringName *names = nullptr;
 	Variant **defaults = nullptr; // an array of the default arguments of each
 	GDExtensionVariantPtr **points = nullptr; // and of the pointers to them
+	gd_properties **results = nullptr; // the lists each was pushed with
+	gd_properties **args = nullptr;
 };
 
 static void gd_dynamic_call(void *function, GDExtensionClassInstancePtr instance, const GDExtensionConstVariantPtr *args, GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError *err) {
@@ -217,6 +255,8 @@ gd_methods *gd_methods_new(int64_t capacity) {
 		list->names = memnew_arr(StringName, capacity);
 		list->defaults = memnew_arr(Variant *, capacity);
 		list->points = memnew_arr(GDExtensionVariantPtr *, capacity);
+		list->results = memnew_arr(gd_properties *, capacity);
+		list->args = memnew_arr(gd_properties *, capacity);
 	}
 	return list;
 }
@@ -229,6 +269,8 @@ void gd_methods_push(gd_methods *list, const StringName *name, uint64_t function
 	list->names[i] = *name;
 	list->defaults[i] = nullptr;
 	list->points[i] = nullptr;
+	list->results[i] = result;
+	list->args[i] = args;
 	GDExtensionClassMethodInfo info = {};
 	info.name = (GDExtensionStringNamePtr)&list->names[i];
 	info.method_userdata = gd_pointer(function);
@@ -273,6 +315,8 @@ void gd_methods_free(gd_methods *list) {
 		memdelete_arr(list->names);
 		memdelete_arr(list->defaults);
 		memdelete_arr(list->points);
+		memdelete_arr(list->results);
+		memdelete_arr(list->args);
 	}
 	memdelete(list);
 }
@@ -515,5 +559,329 @@ uint64_t gd_callable_id(const Callable *callable) {
 		return 0;
 	}
 	return ((const gd_callable_custom *)callable->get_custom())->id;
+}
+}
+
+//
+// Threads.
+//
+
+extern "C" {
+
+// A thread of the engine's is a goroutine here. One that calls the engine and
+// is not one of those is the program's own, and has its calls made by the main
+// thread: the engine tells its threads apart from the others by this.
+bool gd_thread_is_engines() { return Thread::is_engine_thread(); }
+}
+
+//
+// Associations.
+//
+
+static void *gd_association_created(void *token, void *object) { return gd_pointer(gd_on_association_created((Object *)object)); }
+static void gd_association_removed(void *token, void *object, void *association) { gd_on_association_removed(gd_id(association)); }
+static GDExtensionBool gd_association_reference(void *token, void *association, GDExtensionBool increment) {
+	return gd_on_association_reference(gd_id(association), increment);
+}
+static GDExtensionInstanceBindingCallbacks gd_association_callbacks = { gd_association_created, gd_association_removed, gd_association_reference };
+
+extern "C" {
+
+void gd_association_set(Object *object, uint64_t association) {
+	object->set_instance_binding(gd_library, gd_pointer(association), &gd_association_callbacks);
+}
+uint64_t gd_association_get(Object *object, bool create) {
+	return object ? gd_id(object->get_instance_binding(gd_library, create ? &gd_association_callbacks : nullptr)) : 0;
+}
+void gd_association_free(Object *object) { object->free_instance_binding(gd_library); }
+}
+
+//
+// Scripts.
+//
+
+// What the properties of a script's state are added to.
+struct gd_state {
+	GDExtensionScriptInstancePropertyStateAdd add;
+	void *userdata;
+};
+
+static GDExtensionBool gd_script_is_category(GDExtensionScriptInstanceDataPtr instance, GDExtensionPropertyInfo *info) {
+	// the engine's description has nothing in it yet: what is in it is made.
+	gd_properties *list = gd_properties_new(1);
+	StringName none;
+	String nothing;
+	gd_properties_push(list, 0, &none, &none, 0, &nothing, 0, 0);
+	bool valid = gd_on_script_is_category(gd_id(instance), list);
+	if (!valid) {
+		gd_properties_free(list);
+		return false;
+	}
+	*info = list->info[0];
+	// kept: the engine reads what it points to after this returns, and does
+	// not say when it has.
+	static thread_local gd_properties *last = nullptr;
+	if (last) {
+		gd_properties_free(last);
+	}
+	last = list;
+	return true;
+}
+static GDExtensionObjectPtr gd_script_get_owner(GDExtensionScriptInstanceDataPtr instance) {
+	return (GDExtensionObjectPtr)gd_on_script_get_owner(gd_id(instance));
+}
+static void gd_script_get_property_state(GDExtensionScriptInstanceDataPtr instance, GDExtensionScriptInstancePropertyStateAdd add, void *userdata) {
+	gd_state state = { add, userdata };
+	gd_on_script_get_property_state(gd_id(instance), &state);
+}
+static GDExtensionVariantType gd_script_get_property_type(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr name, GDExtensionBool *r_valid) {
+	bool valid = false;
+	uint32_t type = gd_on_script_get_property_type(gd_id(instance), (const StringName *)name, &valid);
+	*r_valid = valid;
+	return (GDExtensionVariantType)type;
+}
+static GDExtensionBool gd_script_set_fallback(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr name, GDExtensionConstVariantPtr value) {
+	return gd_on_script_set_fallback(gd_id(instance), (const StringName *)name, (const Variant *)value);
+}
+static GDExtensionBool gd_script_get_fallback(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr name, GDExtensionVariantPtr result) {
+	return gd_on_script_get_fallback(gd_id(instance), (const StringName *)name, (Variant *)result);
+}
+
+// A script's methods are described another way than a class's.
+struct gd_script_methods {
+	gd_methods *list;
+	GDExtensionMethodInfo *info;
+	StringName none;
+	String nothing;
+};
+static HashMap<const GDExtensionMethodInfo *, gd_script_methods *> gd_handed_methods;
+
+static const GDExtensionMethodInfo *gd_script_get_method_list(GDExtensionScriptInstanceDataPtr instance, uint32_t *count) {
+	gd_methods *list = (gd_methods *)gd_on_script_get_method_list(gd_id(instance));
+	*count = 0;
+	if (!list || list->count == 0) {
+		if (list) {
+			gd_methods_free(list);
+		}
+		return nullptr;
+	}
+	gd_script_methods *methods = memnew(gd_script_methods);
+	methods->list = list;
+	methods->info = memnew_arr(GDExtensionMethodInfo, list->count);
+	for (int i = 0; i < list->count; i++) {
+		const GDExtensionClassMethodInfo &in = list->info[i];
+		GDExtensionMethodInfo &out = methods->info[i];
+		out.name = in.name;
+		if (in.has_return_value && in.return_value_info) {
+			out.return_value = *in.return_value_info;
+		} else {
+			GDExtensionPropertyInfo nil = {};
+			nil.name = (GDExtensionStringNamePtr)&methods->none;
+			nil.class_name = (GDExtensionStringNamePtr)&methods->none;
+			nil.hint_string = (GDExtensionStringPtr)&methods->nothing;
+			nil.usage = PROPERTY_USAGE_DEFAULT;
+			out.return_value = nil;
+		}
+		out.flags = in.method_flags;
+		out.id = i;
+		out.argument_count = in.argument_count;
+		out.arguments = in.arguments_info;
+		out.default_argument_count = in.default_argument_count;
+		out.default_arguments = in.default_arguments;
+	}
+	*count = list->count;
+	gd_handed_methods[methods->info] = methods;
+	return methods->info;
+}
+static void gd_script_free_method_list(GDExtensionScriptInstanceDataPtr instance, const GDExtensionMethodInfo *info, uint32_t count) {
+	HashMap<const GDExtensionMethodInfo *, gd_script_methods *>::Iterator found = gd_handed_methods.find(info);
+	if (!found) {
+		return;
+	}
+	gd_script_methods *methods = found->value;
+	gd_handed_methods.remove(found);
+	memdelete_arr(methods->info);
+	for (int i = 0; i < methods->list->count; i++) {
+		// the lists that each was pushed with go with it.
+		gd_properties_free(methods->list->results[i]);
+		gd_properties_free(methods->list->args[i]);
+	}
+	gd_methods_free(methods->list);
+	memdelete(methods);
+}
+static GDExtensionBool gd_script_has_method(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr name) {
+	return gd_on_script_has_method(gd_id(instance), (const StringName *)name);
+}
+static GDExtensionInt gd_script_method_argument_count(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr name, GDExtensionBool *valid) {
+	int64_t count = gd_on_script_method_argument_count(gd_id(instance), (const StringName *)name);
+	*valid = count >= 0;
+	return count >= 0 ? count : 0;
+}
+static void gd_script_call(GDExtensionScriptInstanceDataPtr instance, GDExtensionConstStringNamePtr method, const GDExtensionConstVariantPtr *args, GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError *err) {
+	gd_on_script_call(gd_id(instance), (const StringName *)method, count, (const Variant **)args, (Variant *)result, err);
+}
+static void gd_script_reference(GDExtensionScriptInstanceDataPtr instance) { gd_on_script_reference(gd_id(instance), true); }
+static GDExtensionBool gd_script_unreference(GDExtensionScriptInstanceDataPtr instance) { return gd_on_script_reference(gd_id(instance), false); }
+static GDExtensionObjectPtr gd_script_get(GDExtensionScriptInstanceDataPtr instance) { return (GDExtensionObjectPtr)gd_on_script_get(gd_id(instance)); }
+static GDExtensionBool gd_script_is_placeholder(GDExtensionScriptInstanceDataPtr instance) { return gd_on_script_is_placeholder(gd_id(instance)); }
+static GDExtensionScriptLanguagePtr gd_script_get_language(GDExtensionScriptInstanceDataPtr instance) {
+	return (GDExtensionScriptLanguagePtr)gd_on_script_get_language(gd_id(instance));
+}
+static void gd_script_free(GDExtensionScriptInstanceDataPtr instance) { gd_on_instance_free(gd_id(instance)); }
+
+extern "C" {
+
+ScriptInstance *gd_script_new(uint64_t id) {
+	static GDExtensionScriptInstanceInfo3 info; // which the engine keeps
+	info.set_func = gd_instance_set;
+	info.get_func = gd_instance_get;
+	info.get_property_list_func = gd_instance_property_list;
+	info.free_property_list_func = gd_instance_free_property_list;
+	info.get_class_category_func = gd_script_is_category;
+	info.property_can_revert_func = gd_instance_property_has_default;
+	info.property_get_revert_func = gd_instance_property_get_default;
+	info.get_owner_func = gd_script_get_owner;
+	info.get_property_state_func = gd_script_get_property_state;
+	info.get_method_list_func = gd_script_get_method_list;
+	info.free_method_list_func = gd_script_free_method_list;
+	info.get_property_type_func = gd_script_get_property_type;
+	info.validate_property_func = gd_instance_property_validation;
+	info.has_method_func = gd_script_has_method;
+	info.get_method_argument_count_func = gd_script_method_argument_count;
+	info.call_func = gd_script_call;
+	info.notification_func = gd_instance_notification;
+	info.to_string_func = gd_instance_to_string;
+	info.refcount_incremented_func = gd_script_reference;
+	info.refcount_decremented_func = gd_script_unreference;
+	info.get_script_func = gd_script_get;
+	info.is_placeholder_func = gd_script_is_placeholder;
+	info.set_fallback_func = gd_script_set_fallback;
+	info.get_fallback_func = gd_script_get_fallback;
+	info.get_language_func = gd_script_get_language;
+	info.free_func = gd_script_free;
+	return (ScriptInstance *)gd_interface<GDExtensionInterfaceScriptInstanceCreate3>("script_instance_create3")(&info, gd_pointer(id));
+}
+ScriptInstance *gd_script_placeholder(Object *language, Object *p_script, Object *owner) {
+	Ref<Script> script;
+	script.reference_ptr((Script *)p_script);
+	return memnew(PlaceHolderScriptInstance((ScriptLanguage *)language, script, owner));
+}
+void gd_script_placeholder_set(ScriptInstance *placeholder, const Array *p_properties, const Dictionary *p_values) {
+	Array properties = *p_properties;
+	Dictionary values = *p_values;
+	gd_interface<GDExtensionInterfacePlaceholderScriptInstanceUpdate>("placeholder_script_instance_update")((GDExtensionScriptInstancePtr)placeholder, &properties, &values);
+}
+void gd_script_assign(Object *object, ScriptInstance *instance) { object->set_script_instance(instance); }
+uint64_t gd_script_of(Object *object, Object *language) {
+	return gd_id(gd_interface<GDExtensionInterfaceObjectGetScriptInstance>("object_get_script_instance")((GDExtensionConstObjectPtr)object, (GDExtensionObjectPtr)language));
+}
+bool gd_script_method_has(const Object *object, const StringName *p_method) {
+	StringName method = *p_method;
+	return object->get_script_instance() && object->get_script_instance()->has_method(method);
+}
+void gd_script_method_call(Object *object, const StringName *p_method, const Variant **args, int32_t count, Variant *result, Callable::CallError *err) {
+	StringName method = *p_method;
+	err->error = Callable::CallError::CALL_OK;
+	if (!object->get_script_instance()) {
+		err->error = Callable::CallError::CALL_ERROR_INSTANCE_IS_NULL;
+		return;
+	}
+	*result = object->get_script_instance()->callp(method, args, count, *err);
+}
+void gd_state_add(gd_state *state, const StringName *p_name, const Variant *p_value) {
+	StringName name = *p_name;
+	Variant value = *p_value;
+	state->add(&name, &value, state->userdata);
+}
+}
+
+//
+// The editor.
+//
+
+extern "C" {
+
+void gd_editor_documentation(const char *xml, int64_t size) {
+	GDExtensionInterfaceEditorHelpLoadXmlFromUtf8CharsAndLen load = gd_interface<GDExtensionInterfaceEditorHelpLoadXmlFromUtf8CharsAndLen>("editor_help_load_xml_from_utf8_chars_and_len");
+	if (load) {
+		load(xml, size);
+	}
+}
+void gd_editor_plugin_add(const StringName *p_name) {
+	StringName name = *p_name;
+	gd_interface<GDExtensionInterfaceEditorAddPlugin>("editor_add_plugin")(&name);
+}
+void gd_editor_plugin_remove(const StringName *p_name) {
+	StringName name = *p_name;
+	gd_interface<GDExtensionInterfaceEditorRemovePlugin>("editor_remove_plugin")(&name);
+}
+
+//
+// Shortcuts.
+//
+
+void gd_file_store(FileAccess *file, const uint8_t *buf, uint64_t size) { file->store_buffer(buf, size); }
+uint64_t gd_file_load(const FileAccess *file, uint8_t *buf, uint64_t size) { return file->get_buffer(buf, size); }
+const uint8_t *gd_image_ptr(const Image *image) { return image->ptr(); }
+uint8_t *gd_image_ptrw(Image *image) { return image->ptrw(); }
+int64_t gd_xml_open(XMLParser *parser, const uint8_t *buf, uint64_t size) { return (int64_t)parser->_open_buffer(buf, size); }
+
+uint64_t gd_native_size(const StringName *name) { return ClassDB::get_native_struct_size(*name); }
+void gd_library_path(String *result) {
+	String path;
+	gd_interface<GDExtensionInterfaceGetLibraryPath>("get_library_path")(gd_library, &path);
+	*result = path;
+}
+
+// Where the value is that a variant keeps outside itself.
+const void *gd_variant_outside(const Variant *variant, uint32_t type) {
+	if ((uint32_t)variant->get_type() != type) {
+		return nullptr;
+	}
+	switch ((Variant::Type)type) {
+		case Variant::TRANSFORM2D:
+			return VariantInternal::get_transform2d(variant);
+		case Variant::AABB:
+			return VariantInternal::get_aabb(variant);
+		case Variant::BASIS:
+			return VariantInternal::get_basis(variant);
+		case Variant::TRANSFORM3D:
+			return VariantInternal::get_transform(variant);
+		case Variant::PROJECTION:
+			return VariantInternal::get_projection(variant);
+		case Variant::PACKED_BYTE_ARRAY:
+			return VariantInternal::get_byte_array(variant);
+		case Variant::PACKED_INT32_ARRAY:
+			return VariantInternal::get_int32_array(variant);
+		case Variant::PACKED_INT64_ARRAY:
+			return VariantInternal::get_int64_array(variant);
+		case Variant::PACKED_FLOAT32_ARRAY:
+			return VariantInternal::get_float32_array(variant);
+		case Variant::PACKED_FLOAT64_ARRAY:
+			return VariantInternal::get_float64_array(variant);
+		case Variant::PACKED_STRING_ARRAY:
+			return VariantInternal::get_string_array(variant);
+		case Variant::PACKED_VECTOR2_ARRAY:
+			return VariantInternal::get_vector2_array(variant);
+		case Variant::PACKED_VECTOR3_ARRAY:
+			return VariantInternal::get_vector3_array(variant);
+		case Variant::PACKED_COLOR_ARRAY:
+			return VariantInternal::get_color_array(variant);
+		case Variant::PACKED_VECTOR4_ARRAY:
+			return VariantInternal::get_vector4_array(variant);
+		default:
+			return nullptr;
+	}
+}
+Object *gd_ref_object(const Ref<RefCounted> *ref) { return ref->ptr(); }
+
+static void gd_task(void *id) { gd_on_task(gd_id(id)); }
+static void gd_group_task(void *id, uint32_t index) { gd_on_group_task(gd_id(id), index); }
+
+void gd_task_add(WorkerThreadPool *pool, uint64_t id, bool high_priority, const String *description) {
+	pool->add_native_task(gd_task, gd_pointer(id), high_priority, *description);
+}
+void gd_group_task_add(WorkerThreadPool *pool, uint64_t id, int32_t elements, int32_t tasks, bool high_priority, const String *description) {
+	pool->add_native_group_task(gd_group_task, gd_pointer(id), elements, tasks, high_priority, *description);
 }
 }
