@@ -38,7 +38,20 @@ static void btFreeDefault(void* ptr)
 static btAllocFunc* sAllocFunc = btAllocDefault;
 static btFreeFunc* sFreeFunc = btFreeDefault;
 
-#if defined(BT_HAS_ALIGNED_ALLOCATOR)
+#if defined(__GD_CC__)
+#include <stdlib.h>
+// (malloc aligns as much as is asked for, and the pointer it gave is kept
+// nowhere before the block.)
+static inline void* btAlignedAllocDefault(size_t size, int32_t alignment)
+{
+    return sAllocFunc(size);
+}
+
+static inline void btAlignedFreeDefault(void* ptr)
+{
+    sFreeFunc(ptr);
+}
+#elif defined(BT_HAS_ALIGNED_ALLOCATOR)
 #include <malloc.h>
 static void* btAlignedAllocDefault(size_t size, int32_t alignment)
 {

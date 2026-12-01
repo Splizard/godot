@@ -18,7 +18,9 @@
 #include "vhacdSArray.h"
 #include "vhacdVector.h"
 
+#ifndef __GD_CC__
 #define VHACD_DEBUG_MESH
+#endif
 
 namespace VHACD {
 enum AXIS {

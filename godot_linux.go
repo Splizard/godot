@@ -64,7 +64,7 @@
 //go:cc files -DMANIFOLD_PAR=-1 -- modules/csg/*.cpp thirdparty/manifold/src/*.cpp
 //go:cc files modules/cvtt/*.cpp
 //go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp
-//go:cc files modules/gdscript/*.cpp !modules/gdscript/gdscript_tokenizer_buffer.cpp
+//go:cc files modules/gdscript/*.cpp
 //go:cc files modules/gltf/*.cpp
 //go:cc files modules/gltf/extensions/*.cpp modules/gltf/extensions/physics/*.cpp
 //go:cc files modules/gltf/structures/*.cpp modules/godot_physics_2d/*.cpp modules/godot_physics_3d/*.cpp
@@ -150,6 +150,17 @@
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/*.cpp
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- thirdparty/wslay/*.c
 //go:cc files -USDL_ENABLED -include compiler_gd/nofork.h -- platform/linuxbsd/wayland/detect_prime_egl.cpp platform/linuxbsd/x11/detect_prime_x11.cpp
+//go:cc files thirdparty/etcpak/DecodeRGB.cpp thirdparty/etcpak/Dither.cpp thirdparty/etcpak/ProcessDxtc.cpp thirdparty/etcpak/ProcessRGB.cpp thirdparty/etcpak/Tables.cpp
+//go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/Contour.cpp thirdparty/msdfgen/core/DistanceMapping.cpp thirdparty/msdfgen/core/EdgeHolder.cpp thirdparty/msdfgen/core/MSDFErrorCorrection.cpp thirdparty/msdfgen/core/Projection.cpp
+//go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/Scanline.cpp thirdparty/msdfgen/core/Shape.cpp thirdparty/msdfgen/core/contour-combiners.cpp thirdparty/msdfgen/core/convergent-curve-ordering.cpp thirdparty/msdfgen/core/edge-coloring.cpp thirdparty/msdfgen/core/edge-segments.cpp
+//go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/edge-selectors.cpp thirdparty/msdfgen/core/equation-solver.cpp thirdparty/msdfgen/core/msdf-error-correction.cpp thirdparty/msdfgen/core/msdfgen.cpp thirdparty/msdfgen/core/rasterization.cpp thirdparty/msdfgen/core/render-sdf.cpp
+//go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/sdf-error-estimation.cpp thirdparty/msdfgen/core/shape-description.cpp
+//go:cc files -DTINYEXR_USE_THREAD -DTINYEXR_USE_MINIZ=0 -- thirdparty/tinyexr/tinyexr.cc
+//go:cc files -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -- thirdparty/miniupnpc/src/igd_desc_parse.c thirdparty/miniupnpc/src/miniupnpc.c thirdparty/miniupnpc/src/minixml.c thirdparty/miniupnpc/src/minisoap.c thirdparty/miniupnpc/src/minissdpc.c thirdparty/miniupnpc/src/miniwget.c
+//go:cc files -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -- thirdparty/miniupnpc/src/upnpcommands.c thirdparty/miniupnpc/src/upnpdev.c thirdparty/miniupnpc/src/upnpreplyparse.c thirdparty/miniupnpc/src/connecthostport.c thirdparty/miniupnpc/src/portlistingparse.c thirdparty/miniupnpc/src/receivedata.c
+//go:cc files -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -- thirdparty/miniupnpc/src/addr_is_reserved.c
+//go:cc files thirdparty/vhacd/src/vhacdManifoldMesh.cpp thirdparty/vhacd/src/FloatMath.cpp thirdparty/vhacd/src/vhacdMesh.cpp thirdparty/vhacd/src/vhacdICHull.cpp thirdparty/vhacd/src/vhacdVolume.cpp thirdparty/vhacd/src/VHACD-ASYNC.cpp
+//go:cc files thirdparty/vhacd/src/btAlignedAllocator.cpp thirdparty/vhacd/src/vhacdRaycastMesh.cpp thirdparty/vhacd/src/VHACD.cpp thirdparty/vhacd/src/btConvexHullComputer.cpp
 //go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/autofit/autofit.c
 //go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/base/ftbase.c thirdparty/freetype/src/base/ftbbox.c thirdparty/freetype/src/base/ftbdf.c thirdparty/freetype/src/base/ftbitmap.c thirdparty/freetype/src/base/ftcid.c thirdparty/freetype/src/base/ftdebug.c thirdparty/freetype/src/base/ftfstype.c thirdparty/freetype/src/base/ftgasp.c thirdparty/freetype/src/base/ftglyph.c thirdparty/freetype/src/base/ftgxval.c thirdparty/freetype/src/base/ftinit.c thirdparty/freetype/src/base/ftmm.c thirdparty/freetype/src/base/ftotval.c thirdparty/freetype/src/base/ftpatent.c thirdparty/freetype/src/base/ftpfr.c thirdparty/freetype/src/base/ftstroke.c thirdparty/freetype/src/base/ftsynth.c thirdparty/freetype/src/base/ftsystem.c thirdparty/freetype/src/base/fttype1.c thirdparty/freetype/src/base/ftwinfnt.c
 //go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/bdf/bdf.c thirdparty/freetype/src/bzip2/ftbzip2.c
@@ -216,6 +227,6 @@
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- thirdparty/thorvg/src/loaders/external_webp/tvgWebpLoader.cpp
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- thirdparty/thorvg/src/loaders/raw/tvgRawLoader.cpp thirdparty/thorvg/src/loaders/svg/*.cpp
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- thirdparty/thorvg/src/renderer/*.cpp thirdparty/thorvg/src/renderer/sw_engine/*.cpp
-//go:cc files -DUFBX_NO_SUBDIVISION -DUFBX_NO_TESSELLATION -DUFBX_NO_GEOMETRY_CACHE -DUFBX_NO_SCENE_EVALUATION -DUFBX_NO_INDEX_GENERATION -DUFBX_NO_SKINNING_EVALUATION -DUFBX_NO_FORMAT_OBJ -- thirdparty/ufbx/ufbx.c
+//go:cc files -DUFBX_STANDARD_C -DUFBX_NO_SUBDIVISION -DUFBX_NO_TESSELLATION -DUFBX_NO_GEOMETRY_CACHE -DUFBX_NO_SCENE_EVALUATION -DUFBX_NO_INDEX_GENERATION -DUFBX_NO_SKINNING_EVALUATION -DUFBX_NO_FORMAT_OBJ -- thirdparty/ufbx/ufbx.c
 
 package godot

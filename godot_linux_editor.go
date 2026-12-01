@@ -49,5 +49,9 @@
 //go:cc files platform/windows/export/*.cpp
 //go:cc files -USDL_ENABLED -- platform/linuxbsd/export/*.cpp
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/editor/editor_debugger_server_websocket.cpp
+//go:cc files thirdparty/astcenc/astcenc_averages_and_directions.cpp thirdparty/astcenc/astcenc_block_sizes.cpp thirdparty/astcenc/astcenc_color_quantize.cpp thirdparty/astcenc/astcenc_color_unquantize.cpp thirdparty/astcenc/astcenc_compress_symbolic.cpp thirdparty/astcenc/astcenc_compute_variance.cpp
+//go:cc files thirdparty/astcenc/astcenc_decompress_symbolic.cpp thirdparty/astcenc/astcenc_diagnostic_trace.cpp thirdparty/astcenc/astcenc_entry.cpp thirdparty/astcenc/astcenc_find_best_partitioning.cpp thirdparty/astcenc/astcenc_ideal_endpoints_and_weights.cpp thirdparty/astcenc/astcenc_image.cpp
+//go:cc files thirdparty/astcenc/astcenc_integer_sequence.cpp thirdparty/astcenc/astcenc_mathlib.cpp thirdparty/astcenc/astcenc_mathlib_softfloat.cpp thirdparty/astcenc/astcenc_partition_tables.cpp thirdparty/astcenc/astcenc_percentile_tables.cpp thirdparty/astcenc/astcenc_pick_best_endpoint_format.cpp
+//go:cc files thirdparty/astcenc/astcenc_quantization.cpp thirdparty/astcenc/astcenc_symbolic_physical.cpp thirdparty/astcenc/astcenc_weight_align.cpp thirdparty/astcenc/astcenc_weight_quant_xfer_tables.cpp
 
 package godot
