@@ -181,8 +181,14 @@
 		#define JPH_DVECTOR_ALIGNMENT 8
 	#endif
 #elif defined(__riscv) || defined(__GD_CC__)
-	// RISC-V CPU architecture (and gd's cc, which has no SIMD: what RISC-V is to Jolt)
+	// RISC-V CPU architecture (and gd's cc, which has no inline assembly: what RISC-V is to Jolt)
 	#define JPH_CPU_RISCV
+	#if defined(__GD_CC__) && defined(__SSE4_2__)
+		// (cc has the intrinsics with GOEXPERIMENT=simd)
+		#define JPH_USE_SSE
+		#define JPH_USE_SSE4_1
+		#define JPH_USE_SSE4_2
+	#endif
 	#if __riscv_xlen == 64 || defined(__GD_CC__)
 		#define JPH_CPU_ARCH_BITS 64
 		#define JPH_VECTOR_ALIGNMENT 16

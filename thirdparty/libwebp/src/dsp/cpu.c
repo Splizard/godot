@@ -245,6 +245,13 @@ static int mipsCPUInfo(CPUFeature feature) {
 }
 WEBP_EXTERN VP8CPUInfo VP8GetCPUInfo;
 VP8CPUInfo VP8GetCPUInfo = mipsCPUInfo;
+#elif defined(__GD_CC__) && defined(WEBP_HAVE_SSE2)
+// cc has the intrinsics but no cpuid: what it compiles for is there.
+static int ccCPUInfo(CPUFeature feature) {
+  return feature == kSSE2 || feature == kSSE3 || feature == kSSE4_1;
+}
+WEBP_EXTERN VP8CPUInfo VP8GetCPUInfo;
+VP8CPUInfo VP8GetCPUInfo = ccCPUInfo;
 #else
 WEBP_EXTERN VP8CPUInfo VP8GetCPUInfo;
 VP8CPUInfo VP8GetCPUInfo = NULL;
