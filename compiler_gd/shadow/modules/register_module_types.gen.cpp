@@ -40,6 +40,7 @@
 #include "modules/bcdec/register_types.h"
 #include "modules/betsy/register_types.h"
 #include "modules/bmp/register_types.h"
+#include "modules/camera/register_types.h"
 #include "modules/csg/register_types.h"
 #include "modules/cvtt/register_types.h"
 #include "modules/dds/register_types.h"
@@ -72,6 +73,7 @@
 #include "modules/noise/register_types.h"
 #include "modules/objectdb_profiler/register_types.h"
 #include "modules/ogg/register_types.h"
+#include "modules/openxr/register_types.h"
 #include "modules/raycast/register_types.h"
 #include "modules/regex/register_types.h"
 #include "modules/svg/register_types.h"
@@ -110,6 +112,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_bmp_module(p_level);
 #endif
 #ifdef MODULE_CAMERA_ENABLED
+	initialize_camera_module(p_level);
 #endif
 #ifdef MODULE_CSG_ENABLED
 	initialize_csg_module(p_level);
@@ -212,6 +215,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_ogg_module(p_level);
 #endif
 #ifdef MODULE_OPENXR_ENABLED
+	initialize_openxr_module(p_level);
 #endif
 #ifdef MODULE_RAYCAST_ENABLED
 	initialize_raycast_module(p_level);
@@ -287,6 +291,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_bmp_module(p_level);
 #endif
 #ifdef MODULE_CAMERA_ENABLED
+	uninitialize_camera_module(p_level);
 #endif
 #ifdef MODULE_CSG_ENABLED
 	uninitialize_csg_module(p_level);
@@ -389,6 +394,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_ogg_module(p_level);
 #endif
 #ifdef MODULE_OPENXR_ENABLED
+	uninitialize_openxr_module(p_level);
 #endif
 #ifdef MODULE_RAYCAST_ENABLED
 	uninitialize_raycast_module(p_level);
