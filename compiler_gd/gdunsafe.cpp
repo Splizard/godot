@@ -15,6 +15,7 @@
 #include "core/extension/libgodot.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/ip_address.h"
 #include "core/io/xml_parser.h"
 #include "core/object/class_db.h"
 #include "core/object/method_bind.h"
@@ -25,6 +26,7 @@
 #include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/callable.h"
+#include "core/variant/typed_array.h"
 #include "core/variant/variant_internal.h"
 
 extern "C" {
@@ -884,4 +886,84 @@ void gd_task_add(WorkerThreadPool *pool, uint64_t id, bool high_priority, const 
 void gd_group_task_add(WorkerThreadPool *pool, uint64_t id, int32_t elements, int32_t tasks, bool high_priority, const String *description) {
 	pool->add_native_group_task(gd_group_task, gd_pointer(id), elements, tasks, high_priority, *description);
 }
+}
+
+//
+// Values that the engine's methods are called with by their C++ names. What is
+// passed to a method is for it to keep what it likes of, so it is given a copy;
+// what a method returns a reference to is copied. The copies are in memory of
+// the program's, which is zero, as that of an empty value is.
+//
+
+template <typename T>
+static void gd_destroy(T *value) { value->~T(); }
+
+extern "C" {
+
+#define GD_VALUE(m_name, m_type) \
+	void gd_##m_name##_copy(m_type *to, const m_type *from) { *to = *from; } \
+	void gd_##m_name##_free(m_type *value) { gd_destroy(value); }
+
+GD_VALUE(string, String)
+GD_VALUE(string_name, StringName)
+GD_VALUE(node_path, NodePath)
+GD_VALUE(array, Array)
+GD_VALUE(dictionary, Dictionary)
+GD_VALUE(variant, Variant)
+GD_VALUE(callable, Callable)
+GD_VALUE(signal, Signal)
+GD_VALUE(ref, Ref<RefCounted>)
+GD_VALUE(bytes, Vector<uint8_t>)
+GD_VALUE(int32s, Vector<int32_t>)
+GD_VALUE(int64s, Vector<int64_t>)
+GD_VALUE(float32s, Vector<float>)
+GD_VALUE(float64s, Vector<double>)
+GD_VALUE(strings, Vector<String>)
+GD_VALUE(vector2s, Vector<Vector2>)
+GD_VALUE(vector3s, Vector<Vector3>)
+GD_VALUE(colors, Vector<Color>)
+GD_VALUE(vector4s, Vector<Vector4>)
+
+#undef GD_VALUE
+
+// A typed array, or dictionary, of what is in another, or the other if it is
+// of those types already, as TypedArray and TypedDictionary are constructed.
+void gd_array_typed(Array *to, const Array *from, uint32_t type, const char *class_name) {
+	Array typed;
+	typed.set_typed(type, StringName(class_name), Variant());
+	if (typed.is_same_typed(*from)) {
+		*to = *from;
+		return;
+	}
+	typed.assign(*from);
+	*to = typed;
+}
+void gd_dictionary_typed(Dictionary *to, const Dictionary *from, uint32_t key, const char *key_class, uint32_t value, const char *value_class) {
+	Dictionary typed;
+	typed.set_typed(key, StringName(key_class), Variant(), value, StringName(value_class), Variant());
+	if (typed.is_same_typed(*from)) {
+		*to = *from;
+		return;
+	}
+	typed.assign(*from);
+	*to = typed;
+}
+
+void gd_address_parse(IPAddress *to, const String *from) { *to = IPAddress(*from); }
+void gd_address_format(String *to, const IPAddress *from) { *to = String(*from); }
+
+void gd_variants_from(Vector<Variant> *to, const Array *from) {
+	to->resize(from->size());
+	for (int i = 0; i < from->size(); i++) {
+		to->write[i] = from->get(i);
+	}
+}
+void gd_variants_into(Array *to, const Vector<Variant> *from) {
+	Array made;
+	for (int i = 0; i < from->size(); i++) {
+		made.push_back((*from)[i]);
+	}
+	*to = made;
+}
+void gd_variants_free(Vector<Variant> *variants) { gd_destroy(variants); }
 }
