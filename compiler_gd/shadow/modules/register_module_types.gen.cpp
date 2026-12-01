@@ -75,7 +75,7 @@
 #include "modules/raycast/register_types.h"
 #include "modules/regex/register_types.h"
 #include "modules/svg/register_types.h"
-#include "modules/text_server_fb/register_types.h"
+#include "modules/text_server_adv/register_types.h"
 #include "modules/tga/register_types.h"
 #include "modules/theora/register_types.h"
 #include "modules/tinyexr/register_types.h"
@@ -224,8 +224,8 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 #endif
 #ifdef MODULE_TEXT_SERVER_ADV_ENABLED
 #endif
-#ifdef MODULE_TEXT_SERVER_FB_ENABLED
-	initialize_text_server_fb_module(p_level);
+#ifdef MODULE_TEXT_SERVER_ADV_ENABLED
+	initialize_text_server_adv_module(p_level);
 #endif
 #ifdef MODULE_TGA_ENABLED
 	initialize_tga_module(p_level);
@@ -401,8 +401,8 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 #endif
 #ifdef MODULE_TEXT_SERVER_ADV_ENABLED
 #endif
-#ifdef MODULE_TEXT_SERVER_FB_ENABLED
-	uninitialize_text_server_fb_module(p_level);
+#ifdef MODULE_TEXT_SERVER_ADV_ENABLED
+	uninitialize_text_server_adv_module(p_level);
 #endif
 #ifdef MODULE_TGA_ENABLED
 	uninitialize_tga_module(p_level);

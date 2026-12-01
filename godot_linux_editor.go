@@ -9,6 +9,8 @@
 //go:cc flags -DJPH_DEBUG_RENDERER -- thirdparty/jolt_physics/Jolt/Core/*.cpp thirdparty/jolt_physics/Jolt/Geometry/*.cpp thirdparty/jolt_physics/Jolt/Math/*.cpp thirdparty/jolt_physics/Jolt/ObjectStream/*.cpp thirdparty/jolt_physics/Jolt/Physics/*.cpp thirdparty/jolt_physics/Jolt/Physics/Body/*.cpp thirdparty/jolt_physics/Jolt/Physics/Character/*.cpp thirdparty/jolt_physics/Jolt/Physics/Collision/*.cpp
 //go:cc flags -DJPH_DEBUG_RENDERER -- thirdparty/jolt_physics/Jolt/Physics/Collision/BroadPhase/*.cpp thirdparty/jolt_physics/Jolt/Physics/Collision/Shape/*.cpp thirdparty/jolt_physics/Jolt/Physics/Constraints/*.cpp thirdparty/jolt_physics/Jolt/Physics/Ragdoll/*.cpp thirdparty/jolt_physics/Jolt/Physics/SoftBody/*.cpp thirdparty/jolt_physics/Jolt/Physics/Vehicle/*.cpp thirdparty/jolt_physics/Jolt/Renderer/*.cpp thirdparty/jolt_physics/Jolt/Skeleton/*.cpp thirdparty/jolt_physics/Jolt/TriangleSplitter/*.cpp
 
+//go:cc flags -DICU_STATIC_DATA -- modules/text_server_adv/text_server_adv.cpp
+
 //go:cc files -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -- thirdparty/basis_universal/encoder/*.cpp
 //go:cc files -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -- thirdparty/basis_universal/encoder/3rdparty/android_astc_decomp.cpp
 

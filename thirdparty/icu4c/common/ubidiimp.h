@@ -385,6 +385,10 @@ struct UBiDi {
 #define IS_VALID_PARA(x) ((x) && ((x)->pParaBiDi==(x)))
 #define IS_VALID_PARA_OR_LINE(x) ((x) && ((x)->pParaBiDi==(x) || (((x)->pParaBiDi) && (x)->pParaBiDi->pParaBiDi==(x)->pParaBiDi)))
 
+#ifdef __GD_CC__
+/* (A union that has pointers is not where its members are.) */
+typedef void *BidiMemoryForAllocation;
+#else
 typedef union {
     DirProp *dirPropsMemory;
     UBiDiLevel *levelsMemory;
@@ -393,6 +397,7 @@ typedef union {
     Run *runsMemory;
     Isolate *isolatesMemory;
 } BidiMemoryForAllocation;
+#endif
 
 /* Macros for initial checks at function entry */
 #define RETURN_IF_NULL_OR_FAILING_ERRCODE(pErrcode, retvalue) UPRV_BLOCK_MACRO_BEGIN { \

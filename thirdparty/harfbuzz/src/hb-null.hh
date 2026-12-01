@@ -106,12 +106,27 @@ using hb_min_size = _hb_min_size<T, void>;
 extern HB_INTERNAL
 uint64_t const _hb_NullPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)];
 
+#ifdef __GD_CC__
+/* Memory has one type: a type that is more than bytes has zeros of its own. */
+template <typename Type, bool Crap>
+static inline Type *_hb_own_pool ()
+{
+  static Type *pool = reinterpret_cast<Type *> (calloc (1, hb_null_size (Type)));
+  return pool;
+}
+#endif
+
 /* Generic nul-content Null objects. */
 template <typename Type>
 struct Null {
   static Type const & get_null ()
   {
     static_assert (hb_null_size (Type) <= HB_NULL_POOL_SIZE, "Increase HB_NULL_POOL_SIZE.");
+#ifdef __GD_CC__
+    if constexpr (alignof (Type) > 1)
+      return *_hb_own_pool<Type, false> ();
+    else
+#endif
     return *reinterpret_cast<Type const *> (_hb_NullPool);
   }
 };
@@ -175,7 +190,15 @@ extern HB_INTERNAL
 template <typename Type>
 static inline Type& Crap () {
   static_assert (hb_null_size (Type) <= HB_NULL_POOL_SIZE, "Increase HB_NULL_POOL_SIZE.");
+#ifdef __GD_CC__
+  Type *obj;
+  if constexpr (alignof (Type) > 1)
+    obj = _hb_own_pool<Type, true> ();
+  else
+    obj = reinterpret_cast<Type *> (_hb_CrapPool);
+#else
   Type *obj = reinterpret_cast<Type *> (_hb_CrapPool);
+#endif
   memcpy (reinterpret_cast<void*>(obj), std::addressof (Null (Type)), sizeof (*obj));
   return *obj;
 }

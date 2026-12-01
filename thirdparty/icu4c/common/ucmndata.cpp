@@ -279,6 +279,12 @@ static const DataHeader * U_CALLCONV pointerTOCLookupFn(const UDataMemory *pData
                    int32_t *pLength,
                    UErrorCode *pErrorCode) {
     (void)pErrorCode;
+#ifdef __GD_CC__
+    // An empty one (Godot's icudata_stub.cpp) is shorter than a PointerTOC.
+    if(pData->toc!=nullptr && *(const uint32_t *)pData->toc==0) {
+        return nullptr;
+    }
+#endif
     if(pData->toc!=nullptr) {
         const PointerTOC *toc = (PointerTOC *)pData->toc;
         int32_t number, count=(int32_t)toc->count;
