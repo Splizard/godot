@@ -37,6 +37,6 @@
 class JoltBodyActivationListener3D final
 		: public JPH::BodyActivationListener {
 public:
-	virtual void OnBodyActivated(const JPH::BodyID &p_body_id, JPH::uint64 p_body_user_data) override;
-	virtual void OnBodyDeactivated(const JPH::BodyID &p_body_id, JPH::uint64 p_body_user_data) override {}
+	virtual void OnBodyActivated(const JPH::BodyID &p_body_id, JPH::UserDataInt p_body_user_data) override;
+	virtual void OnBodyDeactivated(const JPH::BodyID &p_body_id, JPH::UserDataInt p_body_user_data) override {}
 };
