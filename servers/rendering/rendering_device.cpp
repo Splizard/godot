@@ -8714,7 +8714,7 @@ void RenderingDevice::capture_timestamp(const String &p_name) {
 uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_rid, uint64_t p_index) {
 	ERR_RENDER_THREAD_GUARD_V(0);
 
-	uint64_t driver_id = 0;
+	RDD::IDInt driver_id = 0;
 	switch (p_resource) {
 		case DRIVER_RESOURCE_LOGICAL_DEVICE:
 		case DRIVER_RESOURCE_PHYSICAL_DEVICE:

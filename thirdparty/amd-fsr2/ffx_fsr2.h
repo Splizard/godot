@@ -179,7 +179,11 @@ typedef struct FfxFsr2GenerateReactiveDescription {
 /// @ingroup FSR2
 typedef struct FfxFsr2Context {
 
+#ifdef __GD_CC__
+    struct FfxFsr2Context_Private* priv; // (integers are no place for what has pointers)
+#else
     uint32_t                    data[FFX_FSR2_CONTEXT_SIZE];        ///< An opaque set of <c>uint32_t</c> which contain the data for the context.
+#endif
 } FfxFsr2Context;
 
 /// Create a FidelityFX Super Resolution 2 context from the parameters

@@ -125,6 +125,16 @@ See documentation chapter: \ref statistics.
 
 #include <drivers/vulkan/godot_vulkan.h>
 
+#if defined(__GD_CC__) && defined(__cplusplus)
+// (As classes of C++, which are the same in every file.)
+struct VmaAllocator_T;
+struct VmaPool_T;
+struct VmaAllocation_T;
+struct VmaDefragmentationContext_T;
+struct VmaVirtualAllocation_T;
+struct VmaVirtualBlock_T;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -4893,6 +4903,10 @@ VmaPoolAllocator<T>::~VmaPoolAllocator()
 template<typename T>
 template<typename... Types> T* VmaPoolAllocator<T>::Alloc(Types&&... args)
 {
+#ifdef __GD_CC__
+    // (An object of its own, with pointers where T has them: a union of bytes has none.)
+    return new T(std::forward<Types>(args)...);
+#else
     for (size_t i = m_ItemBlocks.size(); i--; )
     {
         ItemBlock& block = m_ItemBlocks[i];
@@ -4914,11 +4928,15 @@ template<typename... Types> T* VmaPoolAllocator<T>::Alloc(Types&&... args)
     T* result = (T*)&pItem->Value;
     new(result) T(std::forward<Types>(args)...); // Explicit constructor call.
     return result;
+#endif
 }
 
 template<typename T>
 void VmaPoolAllocator<T>::Free(T* ptr)
 {
+#ifdef __GD_CC__
+    delete ptr;
+#else
     // Search all memory blocks to find ptr.
     for (size_t i = m_ItemBlocks.size(); i--; )
     {
@@ -4939,6 +4957,7 @@ void VmaPoolAllocator<T>::Free(T* ptr)
         }
     }
     VMA_ASSERT(0 && "Pointer doesn't belong to this memory pool.");
+#endif
 }
 
 template<typename T>

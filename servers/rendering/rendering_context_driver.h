@@ -40,7 +40,11 @@ class RenderingDeviceDriver;
 
 class RenderingContextDriver {
 public:
+#ifdef __GD_CC__
+	typedef uintptr_t SurfaceID; // a pointer
+#else
 	typedef uint64_t SurfaceID;
+#endif
 
 private:
 	HashMap<DisplayServerEnums::WindowID, SurfaceID> window_surface_map;

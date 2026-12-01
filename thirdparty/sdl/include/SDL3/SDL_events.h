@@ -1043,7 +1043,9 @@ typedef union SDL_Event
 } SDL_Event;
 
 /* Make sure we haven't broken binary compatibility */
+#ifndef __GD_CC__ /* a union with a pointer has a word more */
 SDL_COMPILE_TIME_ASSERT(SDL_Event, sizeof(SDL_Event) == sizeof((SDL_static_cast(SDL_Event *, NULL))->padding));
+#endif
 
 
 /* Function prototypes */

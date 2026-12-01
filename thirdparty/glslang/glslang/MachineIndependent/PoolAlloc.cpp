@@ -42,6 +42,10 @@
 #define THREAD_LOCAL thread_local
 #endif
 
+#ifdef __GD_CC__
+#include <stdlib.h>
+#endif
+
 namespace glslang {
 
 namespace {
@@ -240,6 +244,12 @@ void* TPoolAllocator::allocate(size_t numBytes)
     // Do the allocation, most likely case first, for efficiency.
     // This step could be moved to be inline sometime.
     //
+#ifdef __GD_CC__
+    // (An object for each: memory that is of one type and then of another is
+    // not what cmd/cc has. The collector frees it.)
+    (void)allocationSize;
+    return ::malloc(numBytes);
+#else
     if (currentPageOffset + allocationSize <= pageSize) {
         //
         // Safe to allocate from currentPageOffset.
@@ -292,6 +302,7 @@ void* TPoolAllocator::allocate(size_t numBytes)
     currentPageOffset = (headerSkip + allocationSize + alignmentMask) & ~alignmentMask;
 
     return initializeAllocation(inUseList, ret, numBytes);
+#endif
 }
 
 //

@@ -25,7 +25,7 @@
 //go:cc files editor/scene/texture/*.cpp editor/script/*.cpp editor/settings/*.cpp
 //go:cc files editor/settings/gdextension/project_settings_gdextension.cpp editor/shader/*.cpp
 //go:cc files editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.cpp editor/themes/*.cpp
-//go:cc files editor/translations/*.cpp !editor/translations/doc_translations.gen.cpp editor/version_control/*.cpp
+//go:cc files editor/translations/*.cpp editor/version_control/*.cpp
 //go:cc files modules/csg/editor/csg_gizmos.cpp
 //go:cc files modules/fbx/editor/*.cpp
 //go:cc files modules/gdscript/editor/*.cpp
@@ -40,18 +40,21 @@
 //go:cc files modules/navigation_3d/editor/*.cpp
 //go:cc files modules/noise/editor/noise_editor_plugin.cpp modules/objectdb_profiler/*.cpp
 //go:cc files modules/objectdb_profiler/editor/*.cpp modules/objectdb_profiler/editor/data_viewers/*.cpp
-//go:cc files modules/openxr/editor/*.cpp
+//go:cc files -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- modules/openxr/editor/*.cpp
 //go:cc files modules/theora/editor/movie_writer_ogv.cpp
 //go:cc files modules/visual_shader/editor/*.cpp
 //go:cc files platform/android/export/*.cpp
 //go:cc files platform/ios/export/*.cpp platform/macos/export/*.cpp
 //go:cc files platform/visionos/export/*.cpp platform/web/export/*.cpp
 //go:cc files platform/windows/export/*.cpp
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/export/*.cpp
+//go:cc files platform/linuxbsd/export/*.cpp
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/editor/editor_debugger_server_websocket.cpp
 //go:cc files thirdparty/astcenc/astcenc_averages_and_directions.cpp thirdparty/astcenc/astcenc_block_sizes.cpp thirdparty/astcenc/astcenc_color_quantize.cpp thirdparty/astcenc/astcenc_color_unquantize.cpp thirdparty/astcenc/astcenc_compress_symbolic.cpp thirdparty/astcenc/astcenc_compute_variance.cpp
 //go:cc files thirdparty/astcenc/astcenc_decompress_symbolic.cpp thirdparty/astcenc/astcenc_diagnostic_trace.cpp thirdparty/astcenc/astcenc_entry.cpp thirdparty/astcenc/astcenc_find_best_partitioning.cpp thirdparty/astcenc/astcenc_ideal_endpoints_and_weights.cpp thirdparty/astcenc/astcenc_image.cpp
 //go:cc files thirdparty/astcenc/astcenc_integer_sequence.cpp thirdparty/astcenc/astcenc_mathlib.cpp thirdparty/astcenc/astcenc_mathlib_softfloat.cpp thirdparty/astcenc/astcenc_partition_tables.cpp thirdparty/astcenc/astcenc_percentile_tables.cpp thirdparty/astcenc/astcenc_pick_best_endpoint_format.cpp
 //go:cc files thirdparty/astcenc/astcenc_quantization.cpp thirdparty/astcenc/astcenc_symbolic_physical.cpp thirdparty/astcenc/astcenc_weight_align.cpp thirdparty/astcenc/astcenc_weight_quant_xfer_tables.cpp
+//go:cc files modules/betsy/*.cpp modules/cvtt/*.cpp modules/lightmapper_rd/*.cpp modules/xatlas_unwrap/register_types.cpp thirdparty/xatlas/xatlas.cpp
+//go:cc files thirdparty/cvtt/ConvectionKernels_API.cpp thirdparty/cvtt/ConvectionKernels_BC67.cpp thirdparty/cvtt/ConvectionKernels_BC6H_IO.cpp thirdparty/cvtt/ConvectionKernels_BC7_PrioData.cpp thirdparty/cvtt/ConvectionKernels_BCCommon.cpp thirdparty/cvtt/ConvectionKernels_ETC.cpp thirdparty/cvtt/ConvectionKernels_IndexSelector.cpp thirdparty/cvtt/ConvectionKernels_S3TC.cpp
+//go:cc files thirdparty/cvtt/ConvectionKernels_SingleFile.cpp thirdparty/cvtt/ConvectionKernels_Util.cpp
 
 package godot

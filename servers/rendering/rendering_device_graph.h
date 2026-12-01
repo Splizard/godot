@@ -275,7 +275,11 @@ private:
 		int32_t index = 0;
 
 		void clear() {
+#ifdef __GD_CC__
+			data.reset(); // memory anew: what it was is not what it will be
+#else
 			data.clear();
+#endif
 			command_trackers.clear();
 			command_tracker_usages.clear();
 			stages.clear();
@@ -431,6 +435,29 @@ private:
 #endif
 		bool split_cmd_buffer = false;
 
+#ifdef __GD_CC__
+		// (A pointer to an array of none is made of nothing: what follows is
+		// not what it would be to.)
+		template <typename T>
+		_FORCE_INLINE_ T *_array(uint32_t p_offset, uint32_t p_count) const {
+			return p_count ? reinterpret_cast<T *>(const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this)) + sizeof(RecordedDrawListCommand) + p_offset) : nullptr;
+		}
+		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() const {
+			return _array<RDD::RenderPassClearValue>(0, clear_values_count);
+		}
+		_FORCE_INLINE_ ResourceTracker **trackers() const {
+			return _array<ResourceTracker *>(clear_values_count * sizeof(RDD::RenderPassClearValue), trackers_count);
+		}
+		_FORCE_INLINE_ RDD::AttachmentLoadOp *load_ops() const {
+			return _array<RDD::AttachmentLoadOp>(clear_values_count * sizeof(RDD::RenderPassClearValue) + trackers_count * sizeof(ResourceTracker *), trackers_count);
+		}
+		_FORCE_INLINE_ RDD::AttachmentStoreOp *store_ops() const {
+			return _array<RDD::AttachmentStoreOp>(clear_values_count * sizeof(RDD::RenderPassClearValue) + trackers_count * (sizeof(ResourceTracker *) + sizeof(RDD::AttachmentLoadOp)), trackers_count);
+		}
+		_FORCE_INLINE_ uint8_t *instruction_data() const {
+			return const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this)) + sizeof(RecordedDrawListCommand) + clear_values_count * sizeof(RDD::RenderPassClearValue) + trackers_count * (sizeof(ResourceTracker *) + sizeof(RDD::AttachmentLoadOp) + sizeof(RDD::AttachmentStoreOp));
+		}
+#else
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
 		}
@@ -470,6 +497,7 @@ private:
 		_FORCE_INLINE_ const uint8_t *instruction_data() const {
 			return reinterpret_cast<const uint8_t *>(&store_ops()[trackers_count]);
 		}
+#endif
 	};
 
 	struct RecordedTextureClearColorCommand : RecordedCommand {
@@ -557,11 +585,11 @@ private:
 		uint32_t dynamic_offsets_mask = 0u;
 
 		_FORCE_INLINE_ RDD::UniformSetID *uniform_set_ids() {
-			return reinterpret_cast<RDD::UniformSetID *>(&this[1]);
+			return set_count ? reinterpret_cast<RDD::UniformSetID *>(&this[1]) : nullptr;
 		}
 
 		_FORCE_INLINE_ const RDD::UniformSetID *uniform_set_ids() const {
-			return reinterpret_cast<const RDD::UniformSetID *>(&this[1]);
+			return set_count ? reinterpret_cast<const RDD::UniformSetID *>(&this[1]) : nullptr;
 		}
 	};
 
@@ -570,11 +598,11 @@ private:
 		uint64_t dynamic_offsets_mask = 0;
 
 		_FORCE_INLINE_ RDD::BufferID *vertex_buffers() {
-			return reinterpret_cast<RDD::BufferID *>(&this[1]);
+			return vertex_buffers_count ? reinterpret_cast<RDD::BufferID *>(&this[1]) : nullptr;
 		}
 
 		_FORCE_INLINE_ const RDD::BufferID *vertex_buffers() const {
-			return reinterpret_cast<const RDD::BufferID *>(&this[1]);
+			return vertex_buffers_count ? reinterpret_cast<const RDD::BufferID *>(&this[1]) : nullptr;
 		}
 
 		_FORCE_INLINE_ uint64_t *vertex_buffer_offsets() {
@@ -733,11 +761,11 @@ private:
 		uint32_t dynamic_offsets_mask = 0u;
 
 		_FORCE_INLINE_ RDD::UniformSetID *uniform_set_ids() {
-			return reinterpret_cast<RDD::UniformSetID *>(&this[1]);
+			return set_count ? reinterpret_cast<RDD::UniformSetID *>(&this[1]) : nullptr;
 		}
 
 		_FORCE_INLINE_ const RDD::UniformSetID *uniform_set_ids() const {
-			return reinterpret_cast<const RDD::UniformSetID *>(&this[1]);
+			return set_count ? reinterpret_cast<const RDD::UniformSetID *>(&this[1]) : nullptr;
 		}
 	};
 

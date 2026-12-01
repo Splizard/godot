@@ -67,6 +67,24 @@ class RenderingShaderContainerFormat;
 #define ENUM_MEMBERS_EQUAL(m_a, m_b) ((int64_t)m_a == (int64_t)m_b)
 
 // This helps using a single paged allocator for many resource types.
+#ifdef __GD_CC__
+// (An object of its own for each resource: memory that is of one type and then
+// of another is not what cmd/cc has.)
+template <typename... RESOURCE_TYPES>
+struct VersatileResourceTemplate {
+	uint8_t data[8];
+
+	template <typename T>
+	static T *allocate(PagedAllocator<VersatileResourceTemplate, true> &p_allocator) {
+		return memnew(T);
+	}
+
+	template <typename T>
+	static void free(PagedAllocator<VersatileResourceTemplate, true> &p_allocator, T *p_object) {
+		memdelete(p_object);
+	}
+};
+#else
 template <typename... RESOURCE_TYPES>
 struct VersatileResourceTemplate {
 	static constexpr size_t RESOURCE_SIZES[] = { sizeof(RESOURCE_TYPES)... };
@@ -86,15 +104,22 @@ struct VersatileResourceTemplate {
 		p_allocator.free((VersatileResourceTemplate *)p_object);
 	}
 };
+#endif
 
 class RenderingDeviceDriver : public RenderingDeviceCommons {
 	GDSOFTCLASS(RenderingDeviceDriver, RenderingDeviceCommons);
 
 public:
+#ifdef __GD_CC__
+	typedef uintptr_t IDInt; // which may be a pointer
+#else
+	typedef uint64_t IDInt;
+#endif
+
 	struct ID {
-		uint64_t id = 0;
+		IDInt id = 0;
 		_ALWAYS_INLINE_ ID() = default;
-		_ALWAYS_INLINE_ ID(uint64_t p_id) :
+		_ALWAYS_INLINE_ ID(IDInt p_id) :
 				id(p_id) {}
 	};
 
@@ -117,8 +142,8 @@ public:
 			return id != p_other.id; \
 		} \
 		_ALWAYS_INLINE_ m_name##ID(const m_name##ID &p_other) : ID(p_other.id) {} \
-		_ALWAYS_INLINE_ explicit m_name##ID(uint64_t p_int) : ID(p_int) {} \
-		_ALWAYS_INLINE_ explicit m_name##ID(void *p_ptr) : ID((uint64_t)p_ptr) {} \
+		_ALWAYS_INLINE_ explicit m_name##ID(IDInt p_int) : ID(p_int) {} \
+		_ALWAYS_INLINE_ explicit m_name##ID(void *p_ptr) : ID((IDInt)p_ptr) {} \
 		_ALWAYS_INLINE_ m_name##ID() = default; \
 	};
 

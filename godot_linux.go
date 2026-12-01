@@ -13,6 +13,7 @@
 //go:cc flags -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -DMINIZIP_ENABLED -DBROTLI_ENABLED -DOVERRIDE_ENABLED
 //go:cc flags -DOVERRIDE_PATH_ENABLED -DTHREADS_ENABLED -DCLIPPER2_ENABLED -DZSTD_STATIC_LINKING_ONLY
 //go:cc flags -DGLAD_ENABLED -DEGL_ENABLED -DGLAD_GLES2 -DVK_USE_PLATFORM_XLIB_KHR
+//go:cc flags -DUSE_VOLK -DVMA_EXTERNAL_MEMORY_WIN32=0 -DFFX_GCC
 //go:cc flags -DVK_USE_PLATFORM_WAYLAND_KHR -D__unix__ -D__linux__ -D__GNUC__=13 -DGLOBALNIL_DISABLED
 //go:cc flags -Icompiler_gd/shadow -I. -Ithirdparty/zstd -Ithirdparty/zstd/common -Ithirdparty/zlib
 //go:cc flags -Ithirdparty/clipper2/include -Ithirdparty/brotli/include
@@ -56,13 +57,12 @@
 //go:cc files drivers/gles3/effects/*.cpp drivers/gles3/environment/*.cpp drivers/gles3/storage/*.cpp
 //go:cc files drivers/png/*.cpp drivers/pulseaudio/pulse-so_wrap.c drivers/pulseaudio/audio_driver_pulseaudio.cpp
 //go:cc files drivers/unix/*.cpp
-//go:cc files drivers/vulkan/rendering_shader_container_vulkan.cpp drivers/vulkan/vulkan_hooks.cpp
+//go:cc files drivers/vulkan/*.cpp
 //go:cc files drivers/wasapi/audio_driver_wasapi.cpp drivers/windows/*.cpp drivers/winmidi/midi_driver_winmidi.cpp
 //go:cc files compiler_gd/gdunsafe.cpp main/*.cpp modules/astcenc/*.cpp modules/basis_universal/*.cpp
-//go:cc files modules/bcdec/*.cpp modules/betsy/*.cpp modules/bmp/*.cpp
-//go:cc files modules/camera/camera_win.cpp modules/camera/register_types.cpp
+//go:cc files modules/bcdec/*.cpp modules/bmp/*.cpp
+//go:cc files modules/camera/register_types.cpp modules/camera/camera_linux.cpp modules/camera/camera_feed_linux.cpp modules/camera/buffer_decoder.cpp
 //go:cc files -DMANIFOLD_PAR=-1 -- modules/csg/*.cpp thirdparty/manifold/src/*.cpp
-//go:cc files modules/cvtt/*.cpp
 //go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp
 //go:cc files modules/gdscript/*.cpp
 //go:cc files modules/gltf/*.cpp
@@ -87,21 +87,21 @@
 //go:cc files -DENABLE_OPT=0 -- thirdparty/glslang/glslang/MachineIndependent/*.cpp thirdparty/glslang/glslang/MachineIndependent/preprocessor/*.cpp
 //go:cc files -DENABLE_OPT=0 -- thirdparty/glslang/glslang/OSDependent/Unix/ossource.cpp thirdparty/glslang/glslang/ResourceLimits/ResourceLimits.cpp
 //go:cc files -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -- thirdparty/basis_universal/transcoder/basisu_transcoder.cpp
-//go:cc files modules/lightmapper_rd/*.cpp modules/meshoptimizer/register_types.cpp
+//go:cc files modules/meshoptimizer/register_types.cpp
 //go:cc files modules/mobile_vr/*.cpp
 //go:cc files modules/multiplayer/*.cpp
 //go:cc files -DDR_MP3_ONLY_MP3 -- modules/mp3/*.cpp
 //go:cc files modules/navigation_2d/*.cpp modules/navigation_2d/2d/*.cpp
 //go:cc files modules/navigation_3d/*.cpp modules/navigation_3d/3d/*.cpp
 //go:cc files modules/noise/*.cpp
-//go:cc files modules/ogg/*.cpp modules/openxr/*.cpp !modules/openxr/openxr_api.cpp modules/openxr/action_map/*.cpp
-//go:cc files modules/openxr/extensions/*.cpp
-//go:cc files modules/openxr/extensions/platform/openxr_d3d12_extension.cpp modules/openxr/extensions/platform/openxr_vulkan_extension.cpp
-//go:cc files modules/openxr/extensions/spatial_entities/*.cpp modules/openxr/scene/*.cpp modules/raycast/*.cpp
+//go:cc files modules/ogg/*.cpp
+//go:cc files -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- modules/openxr/*.cpp modules/openxr/action_map/*.cpp modules/openxr/extensions/*.cpp
+//go:cc files -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- modules/openxr/extensions/platform/openxr_opengl_extension.cpp modules/openxr/extensions/platform/openxr_vulkan_extension.cpp
+//go:cc files -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- modules/openxr/extensions/spatial_entities/*.cpp modules/openxr/scene/*.cpp
 //go:cc files modules/tga/*.cpp modules/theora/*.cpp
 //go:cc files modules/tinyexr/*.cpp modules/upnp/*.cpp modules/vhacd/register_types.cpp modules/visual_shader/*.cpp
 //go:cc files modules/visual_shader/vs_nodes/*.cpp modules/vorbis/*.cpp
-//go:cc files modules/webp/*.cpp modules/webrtc/*.cpp modules/webxr/*.cpp modules/xatlas_unwrap/register_types.cpp
+//go:cc files modules/webp/*.cpp modules/webrtc/*.cpp modules/webxr/*.cpp
 //go:cc files modules/zip/*.cpp platform/android/api/*.cpp platform/ios/api/api.cpp
 //go:cc files platform/visionos/api/api.cpp
 //go:cc files platform/web/api/api.cpp
@@ -115,7 +115,7 @@
 //go:cc files servers/movie_writer/*.cpp servers/navigation_2d/*.cpp servers/navigation_3d/*.cpp
 //go:cc files servers/physics_2d/*.cpp servers/physics_3d/*.cpp servers/rendering/*.cpp
 //go:cc files servers/rendering/dummy/*.cpp servers/rendering/dummy/storage/*.cpp
-//go:cc files servers/rendering/renderer_rd/*.cpp !servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp
+//go:cc files servers/rendering/renderer_rd/*.cpp
 //go:cc files servers/rendering/renderer_rd/effects/*.cpp servers/rendering/renderer_rd/environment/*.cpp
 //go:cc files servers/rendering/renderer_rd/forward_clustered/*.cpp
 //go:cc files servers/rendering/renderer_rd/forward_mobile/*.cpp servers/rendering/renderer_rd/storage_rd/*.cpp
@@ -129,18 +129,18 @@
 //go:cc files thirdparty/libwebp/sharpyuv/*.c thirdparty/libwebp/src/dec/*.c thirdparty/libwebp/src/demux/*.c
 //go:cc files thirdparty/libwebp/src/dsp/*.c thirdparty/libwebp/src/enc/*.c thirdparty/libwebp/src/mux/*.c
 //go:cc files thirdparty/libwebp/src/utils/*.c thirdparty/meshoptimizer/*.cpp thirdparty/minizip/*.c
-//go:cc files thirdparty/misc/*.c thirdparty/misc/*.cpp !thirdparty/misc/smolv.cpp
+//go:cc files thirdparty/misc/*.c thirdparty/misc/*.cpp
 //go:cc files thirdparty/recastnavigation/Recast/Source/*.cpp thirdparty/rvo2/rvo2_2d/*.cpp
 //go:cc files thirdparty/rvo2/rvo2_3d/*.cpp thirdparty/zlib/*.c thirdparty/zstd/common/*.c
 //go:cc files thirdparty/zstd/compress/*.c thirdparty/zstd/decompress/*.c
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- compiler_gd/shadow/modules/register_module_types.gen.cpp core/crypto/crypto_core.cpp
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- modules/mbedtls/*.cpp
 //go:cc files '-DMBEDTLS_CONFIG_FILE="thirdparty/mbedtls/include/godot_module_mbedtls_config.h"' -- thirdparty/mbedtls/library/*.c !thirdparty/mbedtls/library/godot_core_mbedtls_platform.c
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/*.c platform/linuxbsd/*.cpp
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/wayland/*.cpp !platform/linuxbsd/wayland/detect_prime_egl.cpp
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/wayland/dynwrappers/*.c platform/linuxbsd/wayland/protocol/*.c
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/x11/*.cpp !platform/linuxbsd/x11/detect_prime_x11.cpp
-//go:cc files -USDL_ENABLED -- platform/linuxbsd/x11/dynwrappers/*.c
+//go:cc files platform/linuxbsd/*.c platform/linuxbsd/*.cpp
+//go:cc files platform/linuxbsd/wayland/*.cpp !platform/linuxbsd/wayland/detect_prime_egl.cpp
+//go:cc files platform/linuxbsd/wayland/dynwrappers/*.c platform/linuxbsd/wayland/protocol/*.c
+//go:cc files platform/linuxbsd/x11/*.cpp !platform/linuxbsd/x11/detect_prime_x11.cpp
+//go:cc files platform/linuxbsd/x11/dynwrappers/*.c
 //go:cc files -DBITS_IN_JSAMPLE=12 -- thirdparty/libjpeg-turbo/src/jcapistd.c thirdparty/libjpeg-turbo/src/jccoefct.c thirdparty/libjpeg-turbo/src/jccolor.c thirdparty/libjpeg-turbo/src/jcdctmgr.c thirdparty/libjpeg-turbo/src/jcmainct.c thirdparty/libjpeg-turbo/src/jcprepct.c thirdparty/libjpeg-turbo/src/jcsample.c thirdparty/libjpeg-turbo/src/jdapistd.c thirdparty/libjpeg-turbo/src/jdcoefct.c thirdparty/libjpeg-turbo/src/jdcolor.c thirdparty/libjpeg-turbo/src/jddctmgr.c thirdparty/libjpeg-turbo/src/jdmainct.c thirdparty/libjpeg-turbo/src/jdmerge.c thirdparty/libjpeg-turbo/src/jdpostct.c thirdparty/libjpeg-turbo/src/jdsample.c thirdparty/libjpeg-turbo/src/jfdctfst.c thirdparty/libjpeg-turbo/src/jfdctint.c thirdparty/libjpeg-turbo/src/jidctflt.c thirdparty/libjpeg-turbo/src/jidctfst.c thirdparty/libjpeg-turbo/src/jidctint.c thirdparty/libjpeg-turbo/src/jidctred.c thirdparty/libjpeg-turbo/src/jquant1.c thirdparty/libjpeg-turbo/src/jquant2.c thirdparty/libjpeg-turbo/src/jutils.c
 //go:cc files -DBITS_IN_JSAMPLE=8 -- thirdparty/libjpeg-turbo/src/jcapistd.c thirdparty/libjpeg-turbo/src/jccoefct.c thirdparty/libjpeg-turbo/src/jccolor.c thirdparty/libjpeg-turbo/src/jcdctmgr.c thirdparty/libjpeg-turbo/src/jcmainct.c thirdparty/libjpeg-turbo/src/jcprepct.c thirdparty/libjpeg-turbo/src/jcsample.c thirdparty/libjpeg-turbo/src/jdapistd.c thirdparty/libjpeg-turbo/src/jdcoefct.c thirdparty/libjpeg-turbo/src/jdcolor.c thirdparty/libjpeg-turbo/src/jddctmgr.c thirdparty/libjpeg-turbo/src/jdmainct.c thirdparty/libjpeg-turbo/src/jdmerge.c thirdparty/libjpeg-turbo/src/jdpostct.c thirdparty/libjpeg-turbo/src/jdsample.c thirdparty/libjpeg-turbo/src/jfdctfst.c thirdparty/libjpeg-turbo/src/jfdctint.c thirdparty/libjpeg-turbo/src/jidctflt.c thirdparty/libjpeg-turbo/src/jidctfst.c thirdparty/libjpeg-turbo/src/jidctint.c thirdparty/libjpeg-turbo/src/jidctred.c thirdparty/libjpeg-turbo/src/jquant1.c thirdparty/libjpeg-turbo/src/jquant2.c thirdparty/libjpeg-turbo/src/jutils.c
 //go:cc files -DGODOT_ENET -- modules/enet/*.cpp thirdparty/enet/*.c thirdparty/enet/enet_godot.cpp
@@ -149,7 +149,7 @@
 //go:cc files -DGLAD_GLX_NO_X11= -- thirdparty/glad/glx.c
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- modules/websocket/*.cpp
 //go:cc files -DHAVE_NETINET_IN_H -DHAVE_CONFIG_H -- thirdparty/wslay/*.c
-//go:cc files -USDL_ENABLED -include compiler_gd/nofork.h -- platform/linuxbsd/wayland/detect_prime_egl.cpp platform/linuxbsd/x11/detect_prime_x11.cpp
+//go:cc files -include compiler_gd/nofork.h -- platform/linuxbsd/wayland/detect_prime_egl.cpp platform/linuxbsd/x11/detect_prime_x11.cpp
 //go:cc files thirdparty/etcpak/DecodeRGB.cpp thirdparty/etcpak/Dither.cpp thirdparty/etcpak/ProcessDxtc.cpp thirdparty/etcpak/ProcessRGB.cpp thirdparty/etcpak/Tables.cpp
 //go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/Contour.cpp thirdparty/msdfgen/core/DistanceMapping.cpp thirdparty/msdfgen/core/EdgeHolder.cpp thirdparty/msdfgen/core/MSDFErrorCorrection.cpp thirdparty/msdfgen/core/Projection.cpp
 //go:cc files -DMSDFGEN_PUBLIC= -- thirdparty/msdfgen/core/Scanline.cpp thirdparty/msdfgen/core/Shape.cpp thirdparty/msdfgen/core/contour-combiners.cpp thirdparty/msdfgen/core/convergent-curve-ordering.cpp thirdparty/msdfgen/core/edge-coloring.cpp thirdparty/msdfgen/core/edge-segments.cpp
@@ -161,20 +161,36 @@
 //go:cc files -DMINIUPNP_STATICLIB -DMINIUPNPC_SET_SOCKET_TIMEOUT -- thirdparty/miniupnpc/src/addr_is_reserved.c
 //go:cc files thirdparty/vhacd/src/vhacdManifoldMesh.cpp thirdparty/vhacd/src/FloatMath.cpp thirdparty/vhacd/src/vhacdMesh.cpp thirdparty/vhacd/src/vhacdICHull.cpp thirdparty/vhacd/src/vhacdVolume.cpp thirdparty/vhacd/src/VHACD-ASYNC.cpp
 //go:cc files thirdparty/vhacd/src/btAlignedAllocator.cpp thirdparty/vhacd/src/vhacdRaycastMesh.cpp thirdparty/vhacd/src/VHACD.cpp thirdparty/vhacd/src/btConvexHullComputer.cpp
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/autofit/autofit.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/base/ftbase.c thirdparty/freetype/src/base/ftbbox.c thirdparty/freetype/src/base/ftbdf.c thirdparty/freetype/src/base/ftbitmap.c thirdparty/freetype/src/base/ftcid.c thirdparty/freetype/src/base/ftdebug.c thirdparty/freetype/src/base/ftfstype.c thirdparty/freetype/src/base/ftgasp.c thirdparty/freetype/src/base/ftglyph.c thirdparty/freetype/src/base/ftgxval.c thirdparty/freetype/src/base/ftinit.c thirdparty/freetype/src/base/ftmm.c thirdparty/freetype/src/base/ftotval.c thirdparty/freetype/src/base/ftpatent.c thirdparty/freetype/src/base/ftpfr.c thirdparty/freetype/src/base/ftstroke.c thirdparty/freetype/src/base/ftsynth.c thirdparty/freetype/src/base/ftsystem.c thirdparty/freetype/src/base/fttype1.c thirdparty/freetype/src/base/ftwinfnt.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/bdf/bdf.c thirdparty/freetype/src/bzip2/ftbzip2.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/cache/ftcache.c thirdparty/freetype/src/cff/cff.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/cid/type1cid.c thirdparty/freetype/src/gxvalid/gxvalid.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/gzip/ftgzip.c thirdparty/freetype/src/lzw/ftlzw.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/otvalid/otvalid.c thirdparty/freetype/src/pcf/pcf.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/pfr/pfr.c thirdparty/freetype/src/psaux/psaux.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/pshinter/pshinter.c thirdparty/freetype/src/psnames/psnames.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/raster/raster.c thirdparty/freetype/src/sdf/sdf.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/sfnt/sfnt.c thirdparty/freetype/src/smooth/smooth.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/svg/svg.c thirdparty/freetype/src/truetype/truetype.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/type1/type1.c thirdparty/freetype/src/type42/type42.c
-//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -- thirdparty/freetype/src/winfonts/winfnt.c
+//go:cc files -DVMA_STATIC_VULKAN_FUNCTIONS=1 -- thirdparty/vulkan/vk_mem_alloc.cpp
+//go:cc files thirdparty/volk/volk.c thirdparty/re-spirv/re-spirv.cpp thirdparty/spirv-reflect/spirv_reflect.c thirdparty/amd-fsr2/ffx_assert.cpp thirdparty/amd-fsr2/ffx_fsr2.cpp
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- drivers/sdl/joypad_sdl.cpp thirdparty/sdl/SDL.c thirdparty/sdl/SDL_assert.c thirdparty/sdl/SDL_error.c thirdparty/sdl/SDL_guid.c thirdparty/sdl/SDL_hashtable.c thirdparty/sdl/SDL_hints.c thirdparty/sdl/SDL_list.c thirdparty/sdl/SDL_log.c thirdparty/sdl/SDL_properties.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/SDL_utils.c thirdparty/sdl/core/linux/SDL_dbus.c thirdparty/sdl/core/linux/SDL_evdev.c thirdparty/sdl/core/linux/SDL_evdev_capabilities.c thirdparty/sdl/core/linux/SDL_evdev_kbd.c thirdparty/sdl/core/linux/SDL_threadprio.c thirdparty/sdl/core/linux/SDL_udev.c thirdparty/sdl/core/unix/SDL_appid.c thirdparty/sdl/core/unix/SDL_poll.c thirdparty/sdl/events/SDL_events.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/events/SDL_eventwatch.c thirdparty/sdl/haptic/SDL_haptic.c thirdparty/sdl/haptic/linux/SDL_syshaptic.c thirdparty/sdl/hidapi/SDL_hidapi.c thirdparty/sdl/io/SDL_iostream.c thirdparty/sdl/joystick/SDL_gamepad.c thirdparty/sdl/joystick/SDL_joystick.c thirdparty/sdl/joystick/SDL_steam_virtual_gamepad.c thirdparty/sdl/joystick/controller_type.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_combined.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/joystick/hidapi/SDL_hidapi_gamecube.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_luna.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_ps3.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_ps4.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_ps5.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_rumble.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_shield.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_stadia.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_steam.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_steam_hori.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/joystick/hidapi/SDL_hidapi_steamdeck.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_switch.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_wii.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_xbox360.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_xbox360w.c thirdparty/sdl/joystick/hidapi/SDL_hidapi_xboxone.c thirdparty/sdl/joystick/hidapi/SDL_hidapijoystick.c thirdparty/sdl/joystick/linux/SDL_sysjoystick.c thirdparty/sdl/libm/e_atan2.c thirdparty/sdl/libm/e_exp.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/libm/e_fmod.c thirdparty/sdl/libm/e_log.c thirdparty/sdl/libm/e_log10.c thirdparty/sdl/libm/e_pow.c thirdparty/sdl/libm/e_rem_pio2.c thirdparty/sdl/libm/e_sqrt.c thirdparty/sdl/libm/k_cos.c thirdparty/sdl/libm/k_rem_pio2.c thirdparty/sdl/libm/k_sin.c thirdparty/sdl/libm/k_tan.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/libm/s_atan.c thirdparty/sdl/libm/s_copysign.c thirdparty/sdl/libm/s_cos.c thirdparty/sdl/libm/s_fabs.c thirdparty/sdl/libm/s_floor.c thirdparty/sdl/libm/s_isinf.c thirdparty/sdl/libm/s_isinff.c thirdparty/sdl/libm/s_isnan.c thirdparty/sdl/libm/s_isnanf.c thirdparty/sdl/libm/s_modf.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/libm/s_scalbn.c thirdparty/sdl/libm/s_sin.c thirdparty/sdl/libm/s_tan.c thirdparty/sdl/loadso/dlopen/SDL_sysloadso.c thirdparty/sdl/sensor/SDL_sensor.c thirdparty/sdl/sensor/dummy/SDL_dummysensor.c thirdparty/sdl/stdlib/SDL_crc16.c thirdparty/sdl/stdlib/SDL_crc32.c thirdparty/sdl/stdlib/SDL_getenv.c thirdparty/sdl/stdlib/SDL_iconv.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/stdlib/SDL_malloc.c thirdparty/sdl/stdlib/SDL_memcpy.c thirdparty/sdl/stdlib/SDL_memmove.c thirdparty/sdl/stdlib/SDL_memset.c thirdparty/sdl/stdlib/SDL_mslibc.c thirdparty/sdl/stdlib/SDL_murmur3.c thirdparty/sdl/stdlib/SDL_qsort.c thirdparty/sdl/stdlib/SDL_random.c thirdparty/sdl/stdlib/SDL_stdlib.c thirdparty/sdl/stdlib/SDL_string.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -- thirdparty/sdl/stdlib/SDL_strtokr.c thirdparty/sdl/thread/SDL_thread.c thirdparty/sdl/thread/pthread/SDL_syscond.c thirdparty/sdl/thread/pthread/SDL_sysmutex.c thirdparty/sdl/thread/pthread/SDL_sysrwlock.c thirdparty/sdl/thread/pthread/SDL_syssem.c thirdparty/sdl/thread/pthread/SDL_systhread.c thirdparty/sdl/thread/pthread/SDL_systls.c thirdparty/sdl/timer/SDL_timer.c thirdparty/sdl/timer/unix/SDL_systimer.c
+//go:cc files -DHAVE_MALLOC -DHAVE_MEMCPY -DHAVE_MEMMOVE -DHAVE_MEMSET -DHAVE_STRING_H -DHAVE_STDLIB_H -DSDL_PLATFORM_PRIVATE -DSDL_PLATFORM_LINUX -Idrivers/sdl -include compiler_gd/sync.h -- thirdparty/sdl/atomic/SDL_atomic.c thirdparty/sdl/atomic/SDL_spinlock.c
+//go:cc files -D__x86_64__ -DDISABLE_STD_FILESYSTEM -DXRLOADER_DISABLE_EXCEPTION_HANDLING -DJSON_USE_EXCEPTION=0 -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- thirdparty/openxr/src/common/filesystem_utils.cpp thirdparty/openxr/src/common/object_info.cpp thirdparty/openxr/src/external/jsoncpp/src/lib_json/json_reader.cpp thirdparty/openxr/src/external/jsoncpp/src/lib_json/json_value.cpp thirdparty/openxr/src/external/jsoncpp/src/lib_json/json_writer.cpp thirdparty/openxr/src/loader/api_layer_interface.cpp thirdparty/openxr/src/loader/loader_core.cpp thirdparty/openxr/src/loader/loader_init_data.cpp
+//go:cc files -D__x86_64__ -DDISABLE_STD_FILESYSTEM -DXRLOADER_DISABLE_EXCEPTION_HANDLING -DJSON_USE_EXCEPTION=0 -DXR_OS_LINUX -DXR_USE_PLATFORM_XLIB -DXR_USE_PLATFORM_EGL -DXRDEPENDENCIES_USE_GLAD -DHAVE_SECURE_GETENV -- thirdparty/openxr/src/loader/loader_instance.cpp thirdparty/openxr/src/loader/loader_logger.cpp thirdparty/openxr/src/loader/loader_logger_recorders.cpp thirdparty/openxr/src/loader/loader_properties.cpp thirdparty/openxr/src/loader/manifest_file.cpp thirdparty/openxr/src/loader/runtime_interface.cpp thirdparty/openxr/src/xr_generated_dispatch_table_core.c
+//go:cc files modules/raycast/*.cpp compiler_gd/embree/rtcore.cpp
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/autofit/autofit.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/base/ftbase.c thirdparty/freetype/src/base/ftbbox.c thirdparty/freetype/src/base/ftbdf.c thirdparty/freetype/src/base/ftbitmap.c thirdparty/freetype/src/base/ftcid.c thirdparty/freetype/src/base/ftdebug.c thirdparty/freetype/src/base/ftfstype.c thirdparty/freetype/src/base/ftgasp.c thirdparty/freetype/src/base/ftglyph.c thirdparty/freetype/src/base/ftgxval.c thirdparty/freetype/src/base/ftinit.c thirdparty/freetype/src/base/ftmm.c thirdparty/freetype/src/base/ftotval.c thirdparty/freetype/src/base/ftpatent.c thirdparty/freetype/src/base/ftpfr.c thirdparty/freetype/src/base/ftstroke.c thirdparty/freetype/src/base/ftsynth.c thirdparty/freetype/src/base/ftsystem.c thirdparty/freetype/src/base/fttype1.c thirdparty/freetype/src/base/ftwinfnt.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/bdf/bdf.c thirdparty/freetype/src/bzip2/ftbzip2.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/cache/ftcache.c thirdparty/freetype/src/cff/cff.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/cid/type1cid.c thirdparty/freetype/src/gxvalid/gxvalid.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/gzip/ftgzip.c thirdparty/freetype/src/lzw/ftlzw.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/otvalid/otvalid.c thirdparty/freetype/src/pcf/pcf.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/pfr/pfr.c thirdparty/freetype/src/psaux/psaux.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/pshinter/pshinter.c thirdparty/freetype/src/psnames/psnames.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/raster/raster.c thirdparty/freetype/src/sdf/sdf.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/sfnt/sfnt.c thirdparty/freetype/src/smooth/smooth.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/svg/svg.c thirdparty/freetype/src/truetype/truetype.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/type1/type1.c thirdparty/freetype/src/type42/type42.c
+//go:cc files -DFT2_BUILD_LIBRARY= -DFT_CONFIG_OPTION_USE_PNG= -DFT_CONFIG_OPTION_SYSTEM_ZLIB= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- thirdparty/freetype/src/winfonts/winfnt.c
 //go:cc files -DPCRE2_STATIC -DHAVE_CONFIG_H -DSUPPORT_UNICODE -DPCRE2_CODE_UNIT_WIDTH=16 -- thirdparty/pcre2/src/*.c
 //go:cc files -DPCRE2_STATIC -DHAVE_CONFIG_H -DSUPPORT_UNICODE -DPCRE2_CODE_UNIT_WIDTH=32 -- thirdparty/pcre2/src/*.c
 //go:cc files -DPCRE2_STATIC -DHAVE_CONFIG_H -DSUPPORT_UNICODE -DPCRE2_CODE_UNIT_WIDTH=0 -- modules/regex/regex.cpp
@@ -220,7 +236,7 @@
 //go:cc files -DU_STATIC_IMPLEMENTATION -DU_HAVE_LIB_SUFFIX=1 -DU_LIB_SUFFIX_C_NAME=_godot -DU_COMMON_IMPLEMENTATION -DUCONFIG_NO_COLLATION -DUCONFIG_NO_CONVERSION -DUCONFIG_NO_FORMATTING -DUCONFIG_NO_SERVICE -DUCONFIG_NO_IDNA -DUCONFIG_NO_FILE_IO -DUCONFIG_NO_TRANSLITERATION -DUCONFIG_NO_REGULAR_EXPRESSIONS -DPKGDATA_MODE=static -DU_ENABLE_DYLOAD=0 -- thirdparty/icu4c/common/ustring.cpp thirdparty/icu4c/common/ustrtrns.cpp thirdparty/icu4c/common/utext.cpp thirdparty/icu4c/common/utf_impl.cpp thirdparty/icu4c/common/util.cpp thirdparty/icu4c/common/util_props.cpp thirdparty/icu4c/common/utrace.cpp thirdparty/icu4c/common/utrie.cpp
 //go:cc files -DU_STATIC_IMPLEMENTATION -DU_HAVE_LIB_SUFFIX=1 -DU_LIB_SUFFIX_C_NAME=_godot -DU_COMMON_IMPLEMENTATION -DUCONFIG_NO_COLLATION -DUCONFIG_NO_CONVERSION -DUCONFIG_NO_FORMATTING -DUCONFIG_NO_SERVICE -DUCONFIG_NO_IDNA -DUCONFIG_NO_FILE_IO -DUCONFIG_NO_TRANSLITERATION -DUCONFIG_NO_REGULAR_EXPRESSIONS -DPKGDATA_MODE=static -DU_ENABLE_DYLOAD=0 -- thirdparty/icu4c/common/utrie2.cpp thirdparty/icu4c/common/utrie2_builder.cpp thirdparty/icu4c/common/utrie_swap.cpp thirdparty/icu4c/common/uts46.cpp thirdparty/icu4c/common/utypes.cpp thirdparty/icu4c/common/uvector.cpp thirdparty/icu4c/common/uvectr32.cpp thirdparty/icu4c/common/uvectr64.cpp
 //go:cc files -DU_STATIC_IMPLEMENTATION -DU_HAVE_LIB_SUFFIX=1 -DU_LIB_SUFFIX_C_NAME=_godot -DU_COMMON_IMPLEMENTATION -DUCONFIG_NO_COLLATION -DUCONFIG_NO_CONVERSION -DUCONFIG_NO_FORMATTING -DUCONFIG_NO_SERVICE -DUCONFIG_NO_IDNA -DUCONFIG_NO_FILE_IO -DUCONFIG_NO_TRANSLITERATION -DUCONFIG_NO_REGULAR_EXPRESSIONS -DPKGDATA_MODE=static -DU_ENABLE_DYLOAD=0 -- thirdparty/icu4c/common/wintz.cpp thirdparty/icu4c/i18n/scriptset.cpp thirdparty/icu4c/i18n/ucln_in.cpp thirdparty/icu4c/i18n/uspoof.cpp thirdparty/icu4c/i18n/uspoof_impl.cpp
-//go:cc files -USDL_ENABLED -DHAVE_ICU_BUILTIN -DU_STATIC_IMPLEMENTATION -DU_HAVE_LIB_SUFFIX=1 -DU_LIB_SUFFIX_C_NAME=_godot -DTVG_STATIC= -DMSDFGEN_PUBLIC= -DFT_CONFIG_OPTION_USE_BROTLI= -- modules/text_server_adv/*.cpp
+//go:cc files -DHAVE_ICU_BUILTIN -DU_STATIC_IMPLEMENTATION -DU_HAVE_LIB_SUFFIX=1 -DU_LIB_SUFFIX_C_NAME=_godot -DTVG_STATIC= -DMSDFGEN_PUBLIC= -DFT_CONFIG_OPTION_USE_BROTLI= -DFT_CONFIG_OPTION_USE_HARFBUZZ= -- modules/text_server_adv/*.cpp
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- modules/svg/*.cpp thirdparty/thorvg/src/common/*.cpp
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- thirdparty/thorvg/src/loaders/external_jpg/tvgJpgLoader.cpp
 //go:cc files -DTVG_STATIC -DTHORVG_FILE_IO_SUPPORT -DTHORVG_WEBP_LOADER_SUPPORT -DTHORVG_JPG_LOADER_SUPPORT -include thirdparty/thorvg/inc/config.h -- thirdparty/thorvg/src/loaders/external_png/tvgPngLoader.cpp

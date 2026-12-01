@@ -217,6 +217,12 @@ bool RenderingDeviceGraph::_check_command_intersection(ResourceTracker *p_resour
 
 	const uint32_t previous_command_data_offset = command_data_offsets[p_previous_command_index];
 	const uint32_t current_command_data_offset = command_data_offsets[p_command_index];
+#ifdef __GD_CC__
+	// (Looked at as a draw list only if it is one: the memory is typed.)
+	if (reinterpret_cast<const RecordedCommand *>(&command_data[previous_command_data_offset])->type != RecordedCommand::TYPE_DRAW_LIST || reinterpret_cast<const RecordedCommand *>(&command_data[current_command_data_offset])->type != RecordedCommand::TYPE_DRAW_LIST) {
+		return true;
+	}
+#endif
 	const RecordedDrawListCommand &previous_draw_list_command = *reinterpret_cast<const RecordedDrawListCommand *>(&command_data[previous_command_data_offset]);
 	const RecordedDrawListCommand &current_draw_list_command = *reinterpret_cast<const RecordedDrawListCommand *>(&command_data[current_command_data_offset]);
 	if (previous_draw_list_command.type != RecordedCommand::TYPE_DRAW_LIST || current_draw_list_command.type != RecordedCommand::TYPE_DRAW_LIST) {
@@ -235,6 +241,12 @@ bool RenderingDeviceGraph::_check_command_partial_coverage(ResourceTracker *p_re
 	}
 
 	const uint32_t command_data_offset = command_data_offsets[p_command_index];
+#ifdef __GD_CC__
+	// (Looked at as a draw list only if it is one: the memory is typed.)
+	if (reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset])->type != RecordedCommand::TYPE_DRAW_LIST) {
+		return false;
+	}
+#endif
 	const RecordedDrawListCommand &draw_list_command = *reinterpret_cast<const RecordedDrawListCommand *>(&command_data[command_data_offset]);
 	if (draw_list_command.type != RecordedCommand::TYPE_DRAW_LIST) {
 		// We don't check for partial coverage on commands that aren't draw lists.
@@ -330,8 +342,14 @@ void RenderingDeviceGraph::_check_discardable_attachment_dependency(ResourceTrac
 
 	// Check if the command is a a draw list that clears the attachment completely. If it is, we don't need to modify the previous draw list.
 	uint32_t command_offset = command_data_offsets[p_command_index];
+#ifdef __GD_CC__
+	// (Looked at as a draw list only if it is one: the memory is typed.)
+	if (reinterpret_cast<RecordedCommand *>(&command_data[command_offset])->type == RecordedCommand::TYPE_DRAW_LIST) {
+		RecordedDrawListCommand *draw_list_command = reinterpret_cast<RecordedDrawListCommand *>(&command_data[command_offset]);
+#else
 	RecordedDrawListCommand *draw_list_command = reinterpret_cast<RecordedDrawListCommand *>(&command_data[command_offset]);
 	if (draw_list_command->type == RecordedCommand::TYPE_DRAW_LIST) {
+#endif
 		ResourceTracker **trackers = draw_list_command->trackers();
 		for (uint32_t i = 0; i < draw_list_command->trackers_count; i++) {
 			if (trackers[i] == p_resource_tracker && draw_list_command->load_ops()[i] == RDD::ATTACHMENT_LOAD_OP_CLEAR) {
@@ -342,6 +360,11 @@ void RenderingDeviceGraph::_check_discardable_attachment_dependency(ResourceTrac
 
 	// Check if the previous command is a draw list.
 	uint32_t previous_command_offset = command_data_offsets[p_previous_command_index];
+#ifdef __GD_CC__
+	if (reinterpret_cast<RecordedCommand *>(&command_data[previous_command_offset])->type != RecordedCommand::TYPE_DRAW_LIST) {
+		return;
+	}
+#endif
 	RecordedDrawListCommand *previous_draw_list_command = reinterpret_cast<RecordedDrawListCommand *>(&command_data[previous_command_offset]);
 	if (previous_draw_list_command->type != RecordedCommand::TYPE_DRAW_LIST) {
 		return;
@@ -1755,7 +1778,11 @@ void RenderingDeviceGraph::finalize() {
 }
 
 void RenderingDeviceGraph::begin() {
+#ifdef __GD_CC__
+	command_data.reset(); // memory anew: what it was is not what it will be
+#else
 	command_data.clear();
+#endif
 	command_data_offsets.clear();
 	command_normalization_barriers.clear();
 	command_transition_barriers.clear();

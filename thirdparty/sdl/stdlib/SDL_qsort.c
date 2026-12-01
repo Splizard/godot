@@ -519,6 +519,38 @@ void SDL_qsort_r(void *base, size_t nmemb, size_t size,
            SDL_CompareCallback_r compare, void *userdata) {
 
   if (nmemb<=1) return;
+#ifdef __GD_CC__
+  {
+    /* Elements are copied whole: those above copy integers, which a pointer
+       in an element does not survive. (A heap sort.) */
+    char *b = (char *)base;
+    char *tmp = (char *)SDL_malloc(size);
+    size_t start = nmemb / 2, end = nmemb;
+    if (!tmp) return;
+    while (end > 1) {
+      size_t root, child;
+      if (start > 0) {
+        start--;
+      } else {
+        end--;
+        SDL_memcpy(tmp, b + end * size, size);
+        SDL_memcpy(b + end * size, b, size);
+        SDL_memcpy(b, tmp, size);
+      }
+      root = start;
+      while ((child = root * 2 + 1) < end) {
+        if (child + 1 < end && compare(userdata, b + child * size, b + (child + 1) * size) < 0) child++;
+        if (compare(userdata, b + root * size, b + child * size) >= 0) break;
+        SDL_memcpy(tmp, b + root * size, size);
+        SDL_memcpy(b + root * size, b + child * size, size);
+        SDL_memcpy(b + child * size, tmp, size);
+        root = child;
+      }
+    }
+    SDL_free(tmp);
+    return;
+  }
+#endif
   if (((uintptr_t)base|size)&(WORD_BYTES-1))
     qsort_r_nonaligned(base,nmemb,size,compare,userdata);
   else if (size!=WORD_BYTES)

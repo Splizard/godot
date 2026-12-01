@@ -22,6 +22,11 @@
 #include <algorithm>    // for max used inside SPD CPU code.
 #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
 #include <string.h>     // for memset
+#ifdef __GD_CC__
+#define FFX_FSR2_PRIVATE(c) ((c)->priv)
+#else
+#define FFX_FSR2_PRIVATE(c) ((FfxFsr2Context_Private*)(c))
+#endif
 #include <cfloat>       // for FLT_EPSILON
 #include "ffx_fsr2.h"
 #define FFX_CPU
@@ -1091,10 +1096,16 @@ FfxErrorCode ffxFsr2ContextCreate(FfxFsr2Context* context, const FfxFsr2ContextD
     }
 
     // ensure the context is large enough for the internal context.
+#ifndef __GD_CC__
     FFX_STATIC_ASSERT(sizeof(FfxFsr2Context) >= sizeof(FfxFsr2Context_Private));
+#else
+    if (!context->priv) {
+        context->priv = new FfxFsr2Context_Private();
+    }
+#endif
 
     // create the context.
-    FfxFsr2Context_Private* contextPrivate = (FfxFsr2Context_Private*)(context);
+    FfxFsr2Context_Private* contextPrivate = FFX_FSR2_PRIVATE(context);
     const FfxErrorCode errorCode = fsr2Create(contextPrivate, contextDescription);
 
     return errorCode;
@@ -1107,7 +1118,7 @@ FfxErrorCode ffxFsr2ContextDestroy(FfxFsr2Context* context)
         FFX_ERROR_INVALID_POINTER);
 
     // destroy the context.
-    FfxFsr2Context_Private* contextPrivate = (FfxFsr2Context_Private*)(context);
+    FfxFsr2Context_Private* contextPrivate = FFX_FSR2_PRIVATE(context);
     const FfxErrorCode errorCode = fsr2Release(contextPrivate);
     return errorCode;
 }
@@ -1121,7 +1132,7 @@ FfxErrorCode ffxFsr2ContextDispatch(FfxFsr2Context* context, const FfxFsr2Dispat
         dispatchParams,
         FFX_ERROR_INVALID_POINTER);
 
-    FfxFsr2Context_Private* contextPrivate = (FfxFsr2Context_Private*)(context);
+    FfxFsr2Context_Private* contextPrivate = FFX_FSR2_PRIVATE(context);
 
     // validate that renderSize is within the maximum.
     FFX_RETURN_ON_ERROR(
@@ -1189,7 +1200,7 @@ FfxErrorCode ffxFsr2ContextEnqueueRefreshPipelineRequest(FfxFsr2Context* context
         context,
         FFX_ERROR_INVALID_POINTER);
 
-    FfxFsr2Context_Private* contextPrivate = (FfxFsr2Context_Private*)context;
+    FfxFsr2Context_Private* contextPrivate = FFX_FSR2_PRIVATE(context);
     contextPrivate->refreshPipelineStates = true;
 
     return FFX_OK;
@@ -1239,7 +1250,7 @@ FfxErrorCode ffxFsr2ContextGenerateReactiveMask(FfxFsr2Context* context, const F
         params->commandList,
         FFX_ERROR_INVALID_POINTER);
 
-    FfxFsr2Context_Private* contextPrivate = (FfxFsr2Context_Private*)(context);
+    FfxFsr2Context_Private* contextPrivate = FFX_FSR2_PRIVATE(context);
 
     FFX_RETURN_ON_ERROR(
         contextPrivate->device,

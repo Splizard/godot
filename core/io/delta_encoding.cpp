@@ -65,6 +65,24 @@ Error DeltaEncoding::encode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_new_
 	memcpy(r_delta.ptrw(), DELTA_MAGIC, 4);
 	r_delta.write[4] = DELTA_VERSION_NUMBER;
 
+#ifdef __GD_CC__
+	// (What is compressed follows its prefix, so that Zstandard's window is
+	// one piece: it makes pointers to before one that is elsewhere.)
+	const size_t old_size = p_old_data.size();
+	const size_t new_size = p_new_data.size();
+	constexpr size_t WINDOW_PAD = 16;
+	Vector<uint8_t> window;
+	window.resize(WINDOW_PAD + old_size + new_size + 1);
+	if (old_size) {
+		memcpy(window.ptrw() + WINDOW_PAD, p_old_data.ptr(), old_size);
+	}
+	if (new_size) {
+		memcpy(window.ptrw() + WINDOW_PAD + old_size, p_new_data.ptr(), new_size);
+	}
+	p_old_data = Span<uint8_t>(window.ptr() + WINDOW_PAD, old_size);
+	p_new_data = Span<uint8_t>(window.ptr() + WINDOW_PAD + old_size, new_size);
+#endif
+
 	ZstdCompressionContext zstd_context;
 
 	zstd_result = ZSTD_CCtx_setParameter(zstd_context, ZSTD_c_compressionLevel, p_compression_level);
@@ -106,11 +124,32 @@ Error DeltaEncoding::decode_delta(Span<uint8_t> p_old_data, Span<uint8_t> p_delt
 	r_new_data.reserve_exact(zstd_result);
 	r_new_data.resize(zstd_result);
 
+#ifdef __GD_CC__
+	// (As encode_delta: what is decompressed follows its prefix.)
+	const size_t old_size = p_old_data.size();
+	Vector<uint8_t> window;
+	window.resize(old_size + zstd_result + 1);
+	if (old_size) {
+		memcpy(window.ptrw(), p_old_data.ptr(), old_size);
+	}
+	p_old_data = Span<uint8_t>(window.ptr(), old_size);
+#endif
+
 	ZstdDecompressionContext zstd_context;
 
 	zstd_result = ZSTD_DCtx_refPrefix(zstd_context, p_old_data.ptr(), p_old_data.size());
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to decode delta. Setting prefix dictionary failed.");
 
+#ifdef __GD_CC__
+	const size_t new_size = r_new_data.size();
+	zstd_result = ZSTD_decompressDCtx(zstd_context, window.ptrw() + old_size, new_size, p_delta.ptr() + DELTA_HEADER_SIZE, p_delta.size() - DELTA_HEADER_SIZE);
+	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to decode delta. Decompression failed.");
+	ERR_FAIL_COND_V(zstd_result != new_size, ERR_FILE_CORRUPT);
+	if (new_size) {
+		memcpy(r_new_data.ptrw(), window.ptr() + old_size, new_size);
+	}
+	return OK;
+#endif
 	zstd_result = ZSTD_decompressDCtx(zstd_context, r_new_data.ptrw(), r_new_data.size(), p_delta.ptr() + DELTA_HEADER_SIZE, p_delta.size() - DELTA_HEADER_SIZE);
 	ERR_FAIL_ZSTD_V_MSG(zstd_result, FAILED, "Failed to decode delta. Decompression failed.");
 	ERR_FAIL_COND_V(zstd_result != (size_t)r_new_data.size(), ERR_FILE_CORRUPT);
