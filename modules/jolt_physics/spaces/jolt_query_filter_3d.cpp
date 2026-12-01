@@ -48,13 +48,13 @@ bool JoltQueryFilter3D::ShouldCollide(JPH::BroadPhaseLayer p_broad_phase_layer) 
 	const JPH::BroadPhaseLayer::Type broad_phase_layer = (JPH::BroadPhaseLayer::Type)p_broad_phase_layer;
 
 	switch (broad_phase_layer) {
-		case (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::BODY_STATIC:
-		case (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::BODY_STATIC_BIG:
-		case (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::BODY_DYNAMIC: {
+		case JOLT_LAYER_VALUE(BODY_STATIC):
+		case JOLT_LAYER_VALUE(BODY_STATIC_BIG):
+		case JOLT_LAYER_VALUE(BODY_DYNAMIC): {
 			return collide_with_bodies;
 		} break;
-		case (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::AREA_DETECTABLE:
-		case (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::AREA_UNDETECTABLE: {
+		case JOLT_LAYER_VALUE(AREA_DETECTABLE):
+		case JOLT_LAYER_VALUE(AREA_UNDETECTABLE): {
 			return collide_with_areas;
 		} break;
 		default: {

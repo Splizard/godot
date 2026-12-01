@@ -399,7 +399,7 @@ public:
 	explicit				HullNoConvex(float inConvexRadius) :
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(HullNoConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(HullNoConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(HullNoConvex)));
 	}
 
@@ -451,7 +451,7 @@ public:
 	explicit				HullWithConvex(const ConvexHullShape *inShape) :
 		mShape(inShape)
 	{
-		static_assert(sizeof(HullWithConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(HullWithConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(HullWithConvex)));
 	}
 
@@ -491,7 +491,7 @@ public:
 		mShape(inShape),
 		mScale(inScale)
 	{
-		static_assert(sizeof(HullWithConvexScaled) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(HullWithConvexScaled) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(HullWithConvexScaled)));
 	}
 
@@ -534,9 +534,9 @@ const ConvexShape::Support *ConvexHullShape::GetSupportFunction(ESupportMode inM
 	if (mConvexRadius == 0.0f)
 	{
 		if (ScaleHelpers::IsNotScaled(inScale))
-			return new (&inBuffer) HullWithConvex(this);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, HullWithConvex)) HullWithConvex(this);
 		else
-			return new (&inBuffer) HullWithConvexScaled(this, inScale);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, HullWithConvexScaled)) HullWithConvexScaled(this, inScale);
 	}
 
 	switch (inMode)
@@ -544,15 +544,15 @@ const ConvexShape::Support *ConvexHullShape::GetSupportFunction(ESupportMode inM
 	case ESupportMode::IncludeConvexRadius:
 	case ESupportMode::Default:
 		if (ScaleHelpers::IsNotScaled(inScale))
-			return new (&inBuffer) HullWithConvex(this);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, HullWithConvex)) HullWithConvex(this);
 		else
-			return new (&inBuffer) HullWithConvexScaled(this, inScale);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, HullWithConvexScaled)) HullWithConvexScaled(this, inScale);
 
 	case ESupportMode::ExcludeConvexRadius:
 		if (ScaleHelpers::IsNotScaled(inScale))
 		{
 			// Create support function
-			HullNoConvex *hull = new (&inBuffer) HullNoConvex(mConvexRadius);
+			HullNoConvex *hull = new (JPH_SUPPORT_BUFFER(inBuffer, HullNoConvex)) HullNoConvex(mConvexRadius);
 			HullNoConvex::PointsArray &transformed_points = hull->GetPoints();
 			JPH_ASSERT(mPoints.size() <= cMaxPointsInHull, "Not enough space, this should have been caught during shape creation!");
 
@@ -604,7 +604,7 @@ const ConvexShape::Support *ConvexHullShape::GetSupportFunction(ESupportMode inM
 			float convex_radius = ScaleHelpers::ScaleConvexRadius(mConvexRadius, inScale);
 
 			// Create new support function
-			HullNoConvex *hull = new (&inBuffer) HullNoConvex(convex_radius);
+			HullNoConvex *hull = new (JPH_SUPPORT_BUFFER(inBuffer, HullNoConvex)) HullNoConvex(convex_radius);
 			HullNoConvex::PointsArray &transformed_points = hull->GetPoints();
 			JPH_ASSERT(mPoints.size() <= cMaxPointsInHull, "Not enough space, this should have been caught during shape creation!");
 

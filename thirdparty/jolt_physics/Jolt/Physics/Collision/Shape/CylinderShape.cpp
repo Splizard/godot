@@ -133,7 +133,7 @@ public:
 		mRadius(inRadius),
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(Cylinder) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(Cylinder) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(Cylinder)));
 	}
 
@@ -177,10 +177,10 @@ const ConvexShape::Support *CylinderShape::GetSupportFunction(ESupportMode inMod
 	{
 	case ESupportMode::IncludeConvexRadius:
 	case ESupportMode::Default:
-		return new (&inBuffer) Cylinder(scaled_half_height, scaled_radius, 0.0f);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, Cylinder)) Cylinder(scaled_half_height, scaled_radius, 0.0f);
 
 	case ESupportMode::ExcludeConvexRadius:
-		return new (&inBuffer) Cylinder(scaled_half_height - scaled_convex_radius, scaled_radius - scaled_convex_radius, scaled_convex_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, Cylinder)) Cylinder(scaled_half_height - scaled_convex_radius, scaled_radius - scaled_convex_radius, scaled_convex_radius);
 	}
 
 	JPH_ASSERT(false);

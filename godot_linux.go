@@ -58,10 +58,11 @@
 //go:cc files drivers/unix/*.cpp
 //go:cc files drivers/vulkan/rendering_shader_container_vulkan.cpp drivers/vulkan/vulkan_hooks.cpp
 //go:cc files drivers/wasapi/audio_driver_wasapi.cpp drivers/windows/*.cpp drivers/winmidi/midi_driver_winmidi.cpp
-//go:cc files compiler_gd/gdunsafe.cpp main/*.cpp modules/astcenc/*.cpp modules/basis_universal/register_types.cpp
+//go:cc files compiler_gd/gdunsafe.cpp main/*.cpp modules/astcenc/*.cpp modules/basis_universal/*.cpp
 //go:cc files modules/bcdec/*.cpp modules/betsy/*.cpp modules/bmp/*.cpp
 //go:cc files modules/camera/camera_win.cpp modules/camera/register_types.cpp
-//go:cc files modules/csg/*.cpp !modules/csg/csg_shape.cpp modules/cvtt/*.cpp
+//go:cc files -DMANIFOLD_PAR=-1 -- modules/csg/*.cpp thirdparty/manifold/src/*.cpp
+//go:cc files modules/cvtt/*.cpp
 //go:cc files modules/dds/*.cpp modules/etcpak/*.cpp modules/fbx/*.cpp
 //go:cc files modules/gdscript/*.cpp !modules/gdscript/gdscript_tokenizer_buffer.cpp
 //go:cc files modules/gltf/*.cpp
@@ -69,9 +70,24 @@
 //go:cc files modules/gltf/structures/*.cpp modules/godot_physics_2d/*.cpp modules/godot_physics_3d/*.cpp
 //go:cc files modules/godot_physics_3d/joints/*.cpp modules/gridmap/*.cpp
 //go:cc files modules/hdr/*.cpp modules/interactive_music/*.cpp
-//go:cc files modules/jolt_physics/jolt_project_settings.cpp modules/jolt_physics/register_types.cpp
-//go:cc files modules/jolt_physics/misc/jolt_math_funcs.cpp modules/jpg/*.cpp modules/jsonrpc/*.cpp
-//go:cc files modules/ktx/register_types.cpp modules/lightmapper_rd/*.cpp modules/meshoptimizer/register_types.cpp
+//go:cc files modules/jolt_physics/*.cpp modules/jolt_physics/joints/*.cpp modules/jolt_physics/misc/jolt_math_funcs.cpp modules/jolt_physics/objects/*.cpp
+//go:cc files modules/jolt_physics/shapes/*.cpp modules/jolt_physics/spaces/*.cpp thirdparty/jolt_physics/Jolt/RegisterTypes.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/AABBTree/AABBTreeBuilder.cpp thirdparty/jolt_physics/Jolt/Core/*.cpp thirdparty/jolt_physics/Jolt/Geometry/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Math/Vec3.cpp thirdparty/jolt_physics/Jolt/ObjectStream/SerializableObject.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Physics/*.cpp thirdparty/jolt_physics/Jolt/Physics/Body/*.cpp thirdparty/jolt_physics/Jolt/Physics/Character/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Physics/Collision/*.cpp thirdparty/jolt_physics/Jolt/Physics/Collision/BroadPhase/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Physics/Collision/Shape/*.cpp thirdparty/jolt_physics/Jolt/Physics/Constraints/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Physics/Ragdoll/Ragdoll.cpp thirdparty/jolt_physics/Jolt/Physics/SoftBody/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/Physics/Vehicle/*.cpp thirdparty/jolt_physics/Jolt/Renderer/*.cpp thirdparty/jolt_physics/Jolt/Skeleton/*.cpp
+//go:cc files thirdparty/jolt_physics/Jolt/TriangleSplitter/*.cpp
+//go:cc files modules/jpg/*.cpp modules/jsonrpc/*.cpp
+//go:cc files -DMINIZ_HEADER_FILE_ONLY=1 -DLIBKTX=1 -DKHRONOS_STATIC=1 -- modules/ktx/*.cpp thirdparty/libktx/external/dfdutils/*.c thirdparty/libktx/lib/*.c
+//go:cc files -DMINIZ_HEADER_FILE_ONLY=1 -DLIBKTX=1 -DKHRONOS_STATIC=1 -- thirdparty/libktx/lib/*.cpp
+//go:cc files -DENABLE_OPT=0 -- modules/glslang/register_types.cpp thirdparty/glslang/SPIRV/*.cpp thirdparty/glslang/glslang/GenericCodeGen/*.cpp
+//go:cc files -DENABLE_OPT=0 -- thirdparty/glslang/glslang/MachineIndependent/*.cpp thirdparty/glslang/glslang/MachineIndependent/preprocessor/*.cpp
+//go:cc files -DENABLE_OPT=0 -- thirdparty/glslang/glslang/OSDependent/Unix/ossource.cpp thirdparty/glslang/glslang/ResourceLimits/ResourceLimits.cpp
+//go:cc files -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -- thirdparty/basis_universal/transcoder/basisu_transcoder.cpp
+//go:cc files modules/lightmapper_rd/*.cpp modules/meshoptimizer/register_types.cpp
 //go:cc files modules/mobile_vr/*.cpp
 //go:cc files modules/multiplayer/*.cpp
 //go:cc files -DDR_MP3_ONLY_MP3 -- modules/mp3/*.cpp

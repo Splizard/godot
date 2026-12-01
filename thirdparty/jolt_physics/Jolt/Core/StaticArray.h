@@ -120,7 +120,7 @@ public:
 
 	const_iterator		end() const
 	{
-		return reinterpret_cast<const T *>(mElements + mSize);
+		return (reinterpret_cast<const T *>(mElements) + mSize);
 	}
 
 	using iterator = T *;
@@ -132,7 +132,7 @@ public:
 
 	iterator			end()
 	{
-		return reinterpret_cast<T *>(mElements + mSize);
+		return (reinterpret_cast<T *>(mElements) + mSize);
 	}
 
 	const T *			data() const
@@ -305,7 +305,13 @@ protected:
 	static_assert(alignof(T) == alignof(Storage), "Mismatch in alignment");
 
 	size_type			mSize = 0;
+#ifdef __GD_CC__
+	// One more, which the pointer to the end is to: past the array it would
+	// be to what comes after it, as memory of T's to gd's cc.
+	Storage				mElements[N + 1];
+#else
 	Storage				mElements[N];
+#endif
 };
 
 JPH_NAMESPACE_END

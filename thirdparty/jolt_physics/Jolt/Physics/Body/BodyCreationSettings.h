@@ -83,7 +83,7 @@ public:
 	Vec3					mAngularVelocity = Vec3::sZero();								///< World space angular velocity (rad/s)
 
 	/// User data value (can be used by application)
-	uint64					mUserData = 0;
+	UserDataInt				mUserData = 0;
 
 	///@name Collision settings
 	ObjectLayer				mObjectLayer = 0;												///< The collision layer this body belongs to (determines if two objects can collide)

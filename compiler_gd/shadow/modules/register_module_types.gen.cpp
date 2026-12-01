@@ -36,9 +36,11 @@
 
 // IWYU pragma: begin_keep.
 #include "modules/astcenc/register_types.h"
+#include "modules/basis_universal/register_types.h"
 #include "modules/bcdec/register_types.h"
 #include "modules/betsy/register_types.h"
 #include "modules/bmp/register_types.h"
+#include "modules/csg/register_types.h"
 #include "modules/cvtt/register_types.h"
 #include "modules/dds/register_types.h"
 #include "modules/enet/register_types.h"
@@ -46,14 +48,17 @@
 #include "modules/fbx/register_types.h"
 #include "modules/freetype/register_types.h"
 #include "modules/gdscript/register_types.h"
+#include "modules/glslang/register_types.h"
 #include "modules/gltf/register_types.h"
 #include "modules/godot_physics_2d/register_types.h"
 #include "modules/godot_physics_3d/register_types.h"
 #include "modules/gridmap/register_types.h"
 #include "modules/hdr/register_types.h"
 #include "modules/interactive_music/register_types.h"
+#include "modules/jolt_physics/register_types.h"
 #include "modules/jpg/register_types.h"
 #include "modules/jsonrpc/register_types.h"
+#include "modules/ktx/register_types.h"
 #include "modules/lightmapper_rd/register_types.h"
 #include "modules/mbedtls/register_types.h"
 #include "modules/meshoptimizer/register_types.h"
@@ -91,6 +96,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_astcenc_module(p_level);
 #endif
 #ifdef MODULE_BASIS_UNIVERSAL_ENABLED
+	initialize_basis_universal_module(p_level);
 #endif
 #ifdef MODULE_BCDEC_ENABLED
 #endif
@@ -106,6 +112,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 #ifdef MODULE_CAMERA_ENABLED
 #endif
 #ifdef MODULE_CSG_ENABLED
+	initialize_csg_module(p_level);
 #endif
 #ifdef MODULE_CVTT_ENABLED
 	initialize_cvtt_module(p_level);
@@ -129,6 +136,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_gdscript_module(p_level);
 #endif
 #ifdef MODULE_GLSLANG_ENABLED
+	initialize_glslang_module(p_level);
 #endif
 #ifdef MODULE_GLTF_ENABLED
 	initialize_gltf_module(p_level);
@@ -149,6 +157,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_interactive_music_module(p_level);
 #endif
 #ifdef MODULE_JOLT_PHYSICS_ENABLED
+	initialize_jolt_physics_module(p_level);
 #endif
 #ifdef MODULE_JPG_ENABLED
 	initialize_jpg_module(p_level);
@@ -157,6 +166,7 @@ void initialize_modules(ModuleInitializationLevel p_level) {
 	initialize_jsonrpc_module(p_level);
 #endif
 #ifdef MODULE_KTX_ENABLED
+	initialize_ktx_module(p_level);
 #endif
 #ifdef MODULE_LIGHTMAPPER_RD_ENABLED
 	initialize_lightmapper_rd_module(p_level);
@@ -263,6 +273,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_astcenc_module(p_level);
 #endif
 #ifdef MODULE_BASIS_UNIVERSAL_ENABLED
+	uninitialize_basis_universal_module(p_level);
 #endif
 #ifdef MODULE_BCDEC_ENABLED
 #endif
@@ -278,6 +289,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 #ifdef MODULE_CAMERA_ENABLED
 #endif
 #ifdef MODULE_CSG_ENABLED
+	uninitialize_csg_module(p_level);
 #endif
 #ifdef MODULE_CVTT_ENABLED
 	uninitialize_cvtt_module(p_level);
@@ -301,6 +313,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_gdscript_module(p_level);
 #endif
 #ifdef MODULE_GLSLANG_ENABLED
+	uninitialize_glslang_module(p_level);
 #endif
 #ifdef MODULE_GLTF_ENABLED
 	uninitialize_gltf_module(p_level);
@@ -321,6 +334,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_interactive_music_module(p_level);
 #endif
 #ifdef MODULE_JOLT_PHYSICS_ENABLED
+	uninitialize_jolt_physics_module(p_level);
 #endif
 #ifdef MODULE_JPG_ENABLED
 	uninitialize_jpg_module(p_level);
@@ -329,6 +343,7 @@ void uninitialize_modules(ModuleInitializationLevel p_level) {
 	uninitialize_jsonrpc_module(p_level);
 #endif
 #ifdef MODULE_KTX_ENABLED
+	uninitialize_ktx_module(p_level);
 #endif
 #ifdef MODULE_LIGHTMAPPER_RD_ENABLED
 	uninitialize_lightmapper_rd_module(p_level);

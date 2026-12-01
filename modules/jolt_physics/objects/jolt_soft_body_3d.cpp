@@ -105,7 +105,7 @@ void JoltSoftBody3D::_add_to_space() {
 	JoltGroupFilter::encode_object(this, group_id, sub_group_id);
 
 	jolt_settings->mSettings = shared_settings;
-	jolt_settings->mUserData = reinterpret_cast<JPH::uint64>(this);
+	jolt_settings->mUserData = reinterpret_cast<JPH::UserDataInt>(this);
 	jolt_settings->mObjectLayer = _get_object_layer();
 	jolt_settings->mCollisionGroup = JPH::CollisionGroup(nullptr, group_id, sub_group_id);
 	jolt_settings->mMaxLinearVelocity = JoltProjectSettings::max_linear_velocity;

@@ -142,7 +142,7 @@ public:
 		mBottomRadius(inBottomRadius),
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(TaperedCylinder) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(TaperedCylinder) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(TaperedCylinder)));
 	}
 
@@ -210,10 +210,10 @@ const ConvexShape::Support *TaperedCylinderShape::GetSupportFunction(ESupportMod
 	{
 	case ESupportMode::IncludeConvexRadius:
 	case ESupportMode::Default:
-		return new (&inBuffer) TaperedCylinder(top, bottom, top_radius, bottom_radius, 0.0f);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, TaperedCylinder)) TaperedCylinder(top, bottom, top_radius, bottom_radius, 0.0f);
 
 	case ESupportMode::ExcludeConvexRadius:
-		return new (&inBuffer) TaperedCylinder(top - convex_radius, bottom + convex_radius, top_radius - convex_radius, bottom_radius - convex_radius, convex_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, TaperedCylinder)) TaperedCylinder(top - convex_radius, bottom + convex_radius, top_radius - convex_radius, bottom_radius - convex_radius, convex_radius);
 	}
 
 	JPH_ASSERT(false);

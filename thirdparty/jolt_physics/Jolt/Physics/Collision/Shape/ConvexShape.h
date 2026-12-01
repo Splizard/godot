@@ -81,11 +81,29 @@ public:
 	};
 
 	/// Buffer to hold a Support object, used to avoid dynamic memory allocations
+#ifdef __GD_CC__
+	// What is made in it is of several classes, with pointers: memory is of
+	// one type to gd's cc, so each is allocated.
+	class SupportBuffer : public NonCopyable
+	{
+	public:
+							~SupportBuffer()							{ ::free(mObject); }
+		void *				Get(size_t inSize)							{ ::free(mObject); return mObject = ::malloc(inSize); }
+
+	private:
+		void *				mObject = nullptr;
+	};
+	static constexpr size_t	cSupportBufferSize = 4160;
+	#define JPH_SUPPORT_BUFFER(inBuffer, Type) (inBuffer).Get(sizeof(Type))
+#else
 	class alignas(16) SupportBuffer
 	{
 	public:
 		uint8						mData[4160];
 	};
+	static constexpr size_t	cSupportBufferSize = sizeof(SupportBuffer);
+	#define JPH_SUPPORT_BUFFER(inBuffer, Type) (&(inBuffer))
+#endif
 
 	/// How the GetSupport function should behave
 	enum class ESupportMode

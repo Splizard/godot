@@ -79,7 +79,7 @@ public:
 	explicit		SphereNoConvex(float inRadius) :
 		mRadius(inRadius)
 	{
-		static_assert(sizeof(SphereNoConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(SphereNoConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(SphereNoConvex)));
 	}
 
@@ -103,7 +103,7 @@ public:
 	explicit		SphereWithConvex(float inRadius) :
 		mRadius(inRadius)
 	{
-		static_assert(sizeof(SphereWithConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(SphereWithConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(SphereWithConvex)));
 	}
 
@@ -129,11 +129,11 @@ const ConvexShape::Support *SphereShape::GetSupportFunction(ESupportMode inMode,
 	switch (inMode)
 	{
 	case ESupportMode::IncludeConvexRadius:
-		return new (&inBuffer) SphereWithConvex(scaled_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, SphereWithConvex)) SphereWithConvex(scaled_radius);
 
 	case ESupportMode::ExcludeConvexRadius:
 	case ESupportMode::Default:
-		return new (&inBuffer) SphereNoConvex(scaled_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, SphereNoConvex)) SphereNoConvex(scaled_radius);
 	}
 
 	JPH_ASSERT(false);

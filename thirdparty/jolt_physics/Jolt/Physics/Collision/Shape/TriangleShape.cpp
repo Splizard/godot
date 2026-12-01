@@ -93,7 +93,7 @@ public:
 							TriangleNoConvex(Vec3Arg inV1, Vec3Arg inV2, Vec3Arg inV3) :
 		mTriangleSupport(inV1, inV2, inV3)
 	{
-		static_assert(sizeof(TriangleNoConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(TriangleNoConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(TriangleNoConvex)));
 	}
 
@@ -118,7 +118,7 @@ public:
 		mConvexRadius(inConvexRadius),
 		mTriangleSupport(inV1, inV2, inV3)
 	{
-		static_assert(sizeof(TriangleWithConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(TriangleWithConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(TriangleWithConvex)));
 	}
 
@@ -148,11 +148,11 @@ const ConvexShape::Support *TriangleShape::GetSupportFunction(ESupportMode inMod
 	case ESupportMode::IncludeConvexRadius:
 	case ESupportMode::Default:
 		if (mConvexRadius > 0.0f)
-			return new (&inBuffer) TriangleWithConvex(inScale * mV1, inScale * mV2, inScale * mV3, mConvexRadius);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, TriangleWithConvex)) TriangleWithConvex(inScale * mV1, inScale * mV2, inScale * mV3, mConvexRadius);
 		[[fallthrough]];
 
 	case ESupportMode::ExcludeConvexRadius:
-		return new (&inBuffer) TriangleNoConvex(inScale * mV1, inScale * mV2, inScale * mV3);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, TriangleNoConvex)) TriangleNoConvex(inScale * mV1, inScale * mV2, inScale * mV3);
 	}
 
 	JPH_ASSERT(false);

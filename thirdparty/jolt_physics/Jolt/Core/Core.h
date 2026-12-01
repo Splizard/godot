@@ -180,10 +180,10 @@
 		#define JPH_VECTOR_ALIGNMENT 8 // 32-bit ARM does not support aligning on the stack on 16 byte boundaries
 		#define JPH_DVECTOR_ALIGNMENT 8
 	#endif
-#elif defined(__riscv)
-	// RISC-V CPU architecture
+#elif defined(__riscv) || defined(__GD_CC__)
+	// RISC-V CPU architecture (and gd's cc, which has no SIMD: what RISC-V is to Jolt)
 	#define JPH_CPU_RISCV
-	#if __riscv_xlen == 64
+	#if __riscv_xlen == 64 || defined(__GD_CC__)
 		#define JPH_CPU_ARCH_BITS 64
 		#define JPH_VECTOR_ALIGNMENT 16
 		#define JPH_DVECTOR_ALIGNMENT 32
@@ -502,6 +502,11 @@ using uint8 = std::uint8_t;
 using uint16 = std::uint16_t;
 using uint32 = std::uint32_t;
 using uint64 = std::uint64_t;
+#ifdef __GD_CC__
+using UserDataInt = uintptr_t; // a body's user data, which may be a pointer
+#else
+using UserDataInt = uint64;
+#endif
 
 // Assert sizes of types
 static_assert(sizeof(uint) >= 4, "Invalid size of uint");

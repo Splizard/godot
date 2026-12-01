@@ -2876,36 +2876,47 @@ Locale::setUnicodeKeywordValue(StringPiece keywordName,
     setKeywordValue(*legacy_key, value, status);
 }
 
+#ifdef __GD_CC__
+// gd's cc takes no pointer to a member function as a template argument.
+#define LOCALE_FIELD(m_nest, m_heap)                                        \
+    payload.visit([] { return ""; },                                       \
+                  [](const Nest& nest) { return nest.m_nest(); },          \
+                  [](const Heap& heap) { return heap.m_heap(); })
+#else
+#define LOCALE_FIELD(m_nest, m_heap) getField<&Nest::m_nest, &Heap::m_heap>()
+#endif
+
 const char*
 Locale::getCountry() const {
-    return getField<&Nest::getRegion, &Heap::getRegion>();
+    return LOCALE_FIELD(getRegion, getRegion);
 }
 
 const char*
 Locale::getLanguage() const {
-    return getField<&Nest::getLanguage, &Heap::getLanguage>();
+    return LOCALE_FIELD(getLanguage, getLanguage);
 }
 
 const char*
 Locale::getScript() const {
-    return getField<&Nest::getScript, &Heap::getScript>();
+    return LOCALE_FIELD(getScript, getScript);
 }
 
 const char*
 Locale::getVariant() const {
-    return getField<&Nest::getVariant, &Heap::getVariant>();
+    return LOCALE_FIELD(getVariant, getVariant);
 }
 
 const char*
 Locale::getName() const {
-    return getField<&Nest::getBaseName, &Heap::getFullName>();
+    return LOCALE_FIELD(getBaseName, getFullName);
 }
 
 const char*
 Locale::getBaseName() const {
-    return getField<&Nest::getBaseName, &Heap::getBaseName>();
+    return LOCALE_FIELD(getBaseName, getBaseName);
 }
 
+#ifndef __GD_CC__
 template <const char* (Locale::Nest::*const NEST)() const,
           const char* (Locale::Heap::*const HEAP)() const>
 const char* Locale::getField() const {
@@ -2913,6 +2924,7 @@ const char* Locale::getField() const {
                          [](const Nest& nest) { return (nest.*NEST)(); },
                          [](const Heap& heap) { return (heap.*HEAP)(); });
 }
+#endif
 
 Locale::Iterator::~Iterator() = default;
 

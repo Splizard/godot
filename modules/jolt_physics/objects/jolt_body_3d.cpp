@@ -94,7 +94,7 @@ void JoltBody3D::_add_to_space() {
 	JPH::CollisionGroup::SubGroupID sub_group_id = 0;
 	JoltGroupFilter::encode_object(this, group_id, sub_group_id);
 
-	jolt_settings->mUserData = reinterpret_cast<JPH::uint64>(this);
+	jolt_settings->mUserData = reinterpret_cast<JPH::UserDataInt>(this);
 	jolt_settings->mObjectLayer = _get_object_layer();
 	jolt_settings->mCollisionGroup = JPH::CollisionGroup(nullptr, group_id, sub_group_id);
 	jolt_settings->mMotionType = _get_motion_type();

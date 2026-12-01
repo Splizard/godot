@@ -41,7 +41,13 @@ public:
 	virtual void		LockModifications()													{ /* Optionally overridden by implementation */ }
 
 	/// Context used during broadphase update
+#ifdef __GD_CC__
+	// What the derived class keeps in it, by its type: memory that has
+	// pointers is of one type to gd's cc.
+	struct UpdateState { class QuadTree *mTree; uint32 mData[6]; };
+#else
 	struct UpdateState { void *mData[4]; };
+#endif
 
 	/// Update the broadphase, needs to be called frequently to update the internal state when bodies have been modified.
 	/// The UpdatePrepare() function can run in a background thread without influencing the broadphase

@@ -527,6 +527,18 @@ void JoltPhysicsServer3D::area_set_ray_pickable(RID p_area, bool p_enable) {
 	area->set_pickable(p_enable);
 }
 
+#ifdef __GD_CC__
+JoltObject3D *JoltPhysicsServer3D::get_object(RID p_rid) const {
+	if (JoltBody3D *body = body_owner.get_or_null(p_rid)) {
+		return body;
+	}
+	if (JoltArea3D *area = area_owner.get_or_null(p_rid)) {
+		return area;
+	}
+	return soft_body_owner.get_or_null(p_rid);
+}
+#endif
+
 RID JoltPhysicsServer3D::body_create() {
 	JoltBody3D *body = memnew(JoltBody3D);
 	RID rid = body_owner.make_rid(body);

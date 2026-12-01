@@ -63,7 +63,7 @@ private:
 	float length = 0.0f;
 };
 
-static_assert(sizeof(JoltCustomRayShapeSupport) <= sizeof(JPH::ConvexShape::SupportBuffer), "Size of SeparationRayShape3D support is larger than size of support buffer.");
+static_assert(sizeof(JoltCustomRayShapeSupport) <= JPH::ConvexShape::cSupportBufferSize, "Size of SeparationRayShape3D support is larger than size of support buffer.");
 
 JPH::Shape *construct_ray() {
 	return new JoltCustomRayShape();
@@ -230,5 +230,5 @@ void JoltCustomRayShape::Draw(JPH::DebugRenderer *p_renderer, JPH::RMat44Arg p_c
 #endif
 
 const JPH::ConvexShape::Support *JoltCustomRayShape::GetSupportFunction(JPH::ConvexShape::ESupportMode p_mode, JPH::ConvexShape::SupportBuffer &p_buffer, JPH::Vec3Arg p_scale) const {
-	return new (&p_buffer) JoltCustomRayShapeSupport(p_scale.GetZ() * length);
+	return new (JPH_SUPPORT_BUFFER(p_buffer, JoltCustomRayShapeSupport)) JoltCustomRayShapeSupport(p_scale.GetZ() * length);
 }

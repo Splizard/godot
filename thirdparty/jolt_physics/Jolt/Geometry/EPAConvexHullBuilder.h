@@ -104,11 +104,20 @@ public:
 	{
 	private:
 		/// Struct that stores both a triangle or a next pointer in case the triangle is unused
+#ifdef __GD_CC__
+		// Beside each other: one's pointers are not where the other's are.
+		struct Block
+		{
+			alignas(Triangle) uint8 mTriangle[sizeof(Triangle)];
+			Block *		mNextFree;
+		};
+#else
 		union alignas(Triangle) Block
 		{
 			uint8		mTriangle[sizeof(Triangle)];
 			Block *		mNextFree;
 		};
+#endif
 
 		/// Storage for triangle data
 		Block			mTriangles[cMaxTriangles];			///< Storage for triangles

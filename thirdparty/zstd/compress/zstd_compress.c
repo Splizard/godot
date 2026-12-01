@@ -5466,6 +5466,22 @@ size_t ZSTD_compress_advanced_internal(
     FORWARD_IF_ERROR( ZSTD_compressBegin_internal(cctx,
                          dict, dictSize, ZSTD_dct_auto, ZSTD_dtlm_fast, NULL,
                          params, srcSize, ZSTDb_not_buffered) , "");
+#ifdef __GD_CC__
+    /* The window's base is as far before the source as the window began,
+     * which is out of it. A copy has that many bytes before it. */
+    if (srcSize != 0 && dictSize == 0) {
+        ZSTD_window_t const* const window = &cctx->blockState.matchState.window;
+        size_t const pad = (size_t)(window->nextSrc - window->base);
+        BYTE* const copy = (BYTE*)malloc(pad + srcSize);
+        size_t result;
+        RETURN_ERROR_IF(!copy, memory_allocation, "malloc failed");
+        memset(copy, 0, pad);
+        memcpy(copy + pad, src, srcSize);
+        result = ZSTD_compressEnd_public(cctx, dst, dstCapacity, copy + pad, srcSize);
+        free(copy);
+        return result;
+    }
+#endif
     return ZSTD_compressEnd_public(cctx, dst, dstCapacity, src, srcSize);
 }
 

@@ -95,7 +95,7 @@ public:
 		mHalfHeightOfCylinder(inHalfHeightOfCylinder),
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(CapsuleNoConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(CapsuleNoConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(CapsuleNoConvex)));
 	}
 
@@ -124,7 +124,7 @@ public:
 		mHalfHeightOfCylinder(inHalfHeightOfCylinder),
 		mRadius(inRadius)
 	{
-		static_assert(sizeof(CapsuleWithConvex) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(CapsuleWithConvex) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(CapsuleWithConvex)));
 	}
 
@@ -162,11 +162,11 @@ const ConvexShape::Support *CapsuleShape::GetSupportFunction(ESupportMode inMode
 	switch (inMode)
 	{
 	case ESupportMode::IncludeConvexRadius:
-		return new (&inBuffer) CapsuleWithConvex(scaled_half_height_of_cylinder, scaled_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, CapsuleWithConvex)) CapsuleWithConvex(scaled_half_height_of_cylinder, scaled_radius);
 
 	case ESupportMode::ExcludeConvexRadius:
 	case ESupportMode::Default:
-		return new (&inBuffer) CapsuleNoConvex(scaled_half_height_of_cylinder, scaled_radius);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, CapsuleNoConvex)) CapsuleNoConvex(scaled_half_height_of_cylinder, scaled_radius);
 	}
 
 	JPH_ASSERT(false);

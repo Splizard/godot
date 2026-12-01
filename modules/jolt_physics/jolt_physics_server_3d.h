@@ -37,6 +37,7 @@ class JoltArea3D;
 class JoltBody3D;
 class JoltJobSystem;
 class JoltJoint3D;
+class JoltObject3D;
 class JoltShape3D;
 class JoltSoftBody3D;
 class JoltSpace3D;
@@ -443,6 +444,9 @@ public:
 	JoltSpace3D *get_space(RID p_rid) const { return space_owner.get_or_null(p_rid); }
 	JoltArea3D *get_area(RID p_rid) const { return area_owner.get_or_null(p_rid); }
 	JoltBody3D *get_body(RID p_rid) const { return body_owner.get_or_null(p_rid); }
+#ifdef __GD_CC__
+	JoltObject3D *get_object(RID p_rid) const;
+#endif
 	JoltShape3D *get_shape(RID p_rid) const { return shape_owner.get_or_null(p_rid); }
 	JoltJoint3D *get_joint(RID p_rid) const { return joint_owner.get_or_null(p_rid); }
 

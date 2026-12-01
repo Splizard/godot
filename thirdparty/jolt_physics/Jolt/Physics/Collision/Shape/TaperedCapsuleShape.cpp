@@ -143,7 +143,7 @@ public:
 		mBottomRadius(inBottomRadius),
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(TaperedCapsule) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(TaperedCapsule) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(TaperedCapsule)));
 	}
 
@@ -193,7 +193,7 @@ const ConvexShape::Support *TaperedCapsuleShape::GetSupportFunction(ESupportMode
 	switch (inMode)
 	{
 	case ESupportMode::IncludeConvexRadius:
-		return new (&inBuffer) TaperedCapsule(scaled_top_center, scaled_bottom_center, scaled_top_radius, scaled_bottom_radius, 0.0f);
+		return new (JPH_SUPPORT_BUFFER(inBuffer, TaperedCapsule)) TaperedCapsule(scaled_top_center, scaled_bottom_center, scaled_top_radius, scaled_bottom_radius, 0.0f);
 
 	case ESupportMode::ExcludeConvexRadius:
 	case ESupportMode::Default:
@@ -203,7 +203,7 @@ const ConvexShape::Support *TaperedCapsuleShape::GetSupportFunction(ESupportMode
 			float br = scaled_bottom_radius - scaled_convex_radius;
 			JPH_ASSERT(tr >= 0.0f && br >= 0.0f);
 			JPH_ASSERT(tr == 0.0f || br == 0.0f, "Convex radius should be that of the smallest sphere");
-			return new (&inBuffer) TaperedCapsule(scaled_top_center, scaled_bottom_center, tr, br, scaled_convex_radius);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, TaperedCapsule)) TaperedCapsule(scaled_top_center, scaled_bottom_center, tr, br, scaled_convex_radius);
 		}
 	}
 

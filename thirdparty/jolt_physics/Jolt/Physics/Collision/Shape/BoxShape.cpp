@@ -82,7 +82,7 @@ public:
 		mBox(inBox),
 		mConvexRadius(inConvexRadius)
 	{
-		static_assert(sizeof(Box) <= sizeof(SupportBuffer), "Buffer size too small");
+		static_assert(sizeof(Box) <= cSupportBufferSize, "Buffer size too small");
 		JPH_ASSERT(IsAligned(this, alignof(Box)));
 	}
 
@@ -114,7 +114,7 @@ const ConvexShape::Support *BoxShape::GetSupportFunction(ESupportMode inMode, Su
 			// Make box out of our half extents
 			AABox box = AABox(-scaled_half_extent, scaled_half_extent);
 			JPH_ASSERT(box.IsValid());
-			return new (&inBuffer) Box(box, 0.0f);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, Box)) Box(box, 0.0f);
 		}
 
 	case ESupportMode::ExcludeConvexRadius:
@@ -125,7 +125,7 @@ const ConvexShape::Support *BoxShape::GetSupportFunction(ESupportMode inMode, Su
 			Vec3 reduced_half_extent = scaled_half_extent - convex_radius3;
 			AABox box = AABox(-reduced_half_extent, reduced_half_extent);
 			JPH_ASSERT(box.IsValid());
-			return new (&inBuffer) Box(box, convex_radius);
+			return new (JPH_SUPPORT_BUFFER(inBuffer, Box)) Box(box, convex_radius);
 		}
 	}
 

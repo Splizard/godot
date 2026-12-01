@@ -65,7 +65,11 @@ constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {
 
 JoltTempAllocator::JoltTempAllocator() :
 		capacity((uint64_t)JoltProjectSettings::temp_memory_b),
+#ifdef __GD_CC__
+		base(nullptr) {
+#else
 		base(static_cast<uint8_t *>(JPH::Allocate((size_t)capacity))) {
+#endif
 }
 
 JoltTempAllocator::~JoltTempAllocator() {
@@ -76,6 +80,12 @@ void *JoltTempAllocator::Allocate(uint32_t p_size) {
 	if (p_size == 0) {
 		return nullptr;
 	}
+
+#ifdef __GD_CC__
+	// Memory that has pointers is of one type to gd's cc: what is made here
+	// is not where something else was.
+	return JPH::Allocate(p_size);
+#endif
 
 	p_size = align_up(p_size, 16U);
 
@@ -103,6 +113,11 @@ void JoltTempAllocator::Free(void *p_ptr, uint32_t p_size) {
 	if (p_ptr == nullptr) {
 		return;
 	}
+
+#ifdef __GD_CC__
+	JPH::Free(p_ptr);
+	return;
+#endif
 
 	p_size = align_up(p_size, 16U);
 

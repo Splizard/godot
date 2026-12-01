@@ -46,4 +46,19 @@ constexpr JPH::BroadPhaseLayer AREA_UNDETECTABLE(4);
 
 constexpr uint32_t COUNT = 5;
 
+#ifdef __GD_CC__
+// The layers' values, for the labels of switch statements: an object of a
+// class is no constant to gd's cc.
+enum : JPH::BroadPhaseLayer::Type {
+	BODY_STATIC_VALUE = 0,
+	BODY_STATIC_BIG_VALUE = 1,
+	BODY_DYNAMIC_VALUE = 2,
+	AREA_DETECTABLE_VALUE = 3,
+	AREA_UNDETECTABLE_VALUE = 4,
+};
+#define JOLT_LAYER_VALUE(m_layer) JoltBroadPhaseLayer::m_layer##_VALUE
+#else
+#define JOLT_LAYER_VALUE(m_layer) (JPH::BroadPhaseLayer::Type)JoltBroadPhaseLayer::m_layer
+#endif
+
 } // namespace JoltBroadPhaseLayer

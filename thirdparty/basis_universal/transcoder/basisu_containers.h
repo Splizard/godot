@@ -2561,9 +2561,20 @@ namespace basisu
 
 		inline bool increase_capacity(size_t min_new_capacity, bool grow_hint, bool nofail = false)
 		{
+#ifdef __GD_CC__
+			// The members of a vector<T> are of other types than elemental_vector's.
+			elemental_vector v = { m_p, m_size, m_capacity };
+			const bool ok = v.increase_capacity(
+				min_new_capacity, grow_hint, sizeof(T),
+				(BASISU_IS_BITWISE_COPYABLE_OR_MOVABLE(T) || (is_vector<T>::cFlag)) ? nullptr : object_mover, nofail);
+			m_p = static_cast<T*>(v.m_p);
+			m_capacity = v.m_capacity;
+			return ok;
+#else
 			return reinterpret_cast<elemental_vector*>(this)->increase_capacity(
 				min_new_capacity, grow_hint, sizeof(T),
 				(BASISU_IS_BITWISE_COPYABLE_OR_MOVABLE(T) || (is_vector<T>::cFlag)) ? nullptr : object_mover, nofail);
+#endif
 		}
 	};
 
@@ -3743,6 +3754,10 @@ namespace basisu
 			m_str(other.m_str),
 			m_type(other.m_type)
 		{
+#ifdef __GD_CC__
+			if (other.m_type == variant_type::cStrPtr)
+				m_pStr = other.m_pStr; // a pointer is not its bits
+#endif
 		}
 
 		inline fmt_variant(fmt_variant&& other) :
@@ -3750,6 +3765,10 @@ namespace basisu
 			m_str(std::move(other.m_str)),
 			m_type(other.m_type)
 		{
+#ifdef __GD_CC__
+			if (other.m_type == variant_type::cStrPtr)
+				m_pStr = other.m_pStr; // a pointer is not its bits
+#endif
 			other.m_type = variant_type::cInvalid;
 			other.m_u64 = 0;
 		}
@@ -3761,6 +3780,10 @@ namespace basisu
 
 			m_type = other.m_type;
 			m_u64 = other.m_u64;
+#ifdef __GD_CC__
+			if (other.m_type == variant_type::cStrPtr)
+				m_pStr = other.m_pStr; // a pointer is not its bits
+#endif
 			m_str = std::move(other.m_str);
 
 			other.m_type = variant_type::cInvalid;
@@ -3776,6 +3799,10 @@ namespace basisu
 
 			m_u64 = rhs.m_u64;
 			m_type = rhs.m_type;
+#ifdef __GD_CC__
+			if (rhs.m_type == variant_type::cStrPtr)
+				m_pStr = rhs.m_pStr; // a pointer is not its bits
+#endif
 			m_str = rhs.m_str;
 
 			return *this;
