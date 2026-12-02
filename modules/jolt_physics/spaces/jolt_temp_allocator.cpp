@@ -73,6 +73,11 @@ JoltTempAllocator::JoltTempAllocator() :
 }
 
 JoltTempAllocator::~JoltTempAllocator() {
+#ifdef __GD_CC__
+	for (int i = 0; i < cached; i++) {
+		JPH::Free(cache[i].ptr);
+	}
+#endif
 	JPH::Free(base);
 }
 
@@ -83,7 +88,17 @@ void *JoltTempAllocator::Allocate(uint32_t p_size) {
 
 #ifdef __GD_CC__
 	// Memory that has pointers is of one type to gd's cc: what is made here
-	// is not where something else was.
+	// is not where something else was. A block that was given back is used
+	// again for the same size, which is what the same call asks for each
+	// step, of the same type (the contact constraints): it is not allocated
+	// and cleared again.
+	for (int i = cached - 1; i >= 0; i--) {
+		if (cache[i].size == p_size) {
+			void *ptr = cache[i].ptr;
+			cache[i] = cache[--cached];
+			return ptr;
+		}
+	}
 	return JPH::Allocate(p_size);
 #endif
 
@@ -115,7 +130,18 @@ void JoltTempAllocator::Free(void *p_ptr, uint32_t p_size) {
 	}
 
 #ifdef __GD_CC__
-	JPH::Free(p_ptr);
+	if (cached == CACHE_SIZE) {
+		// The one that waited longest: sizes that a step asks for once.
+		int oldest = 0;
+		for (int i = 1; i < cached; i++) {
+			if (cache[i].when < cache[oldest].when) {
+				oldest = i;
+			}
+		}
+		JPH::Free(cache[oldest].ptr);
+		cache[oldest] = cache[--cached];
+	}
+	cache[cached++] = { p_size, p_ptr, frees++ };
 	return;
 #endif
 

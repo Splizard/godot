@@ -41,6 +41,19 @@ class JoltTempAllocator final : public JPH::TempAllocator {
 	uint64_t top = 0;
 	uint8_t *base = nullptr;
 
+#ifdef __GD_CC__
+	// The blocks that were given back, by their sizes (Allocate).
+	struct CachedBlock {
+		JPH::uint size = 0;
+		void *ptr = nullptr;
+		uint64_t when = 0; // the number of the Free that gave it back
+	};
+	static constexpr int CACHE_SIZE = 128;
+	CachedBlock cache[CACHE_SIZE];
+	int cached = 0;
+	uint64_t frees = 0;
+#endif
+
 public:
 	explicit JoltTempAllocator();
 	virtual ~JoltTempAllocator() override;
