@@ -45,7 +45,7 @@
 //go:cc flags -Ithirdparty/graphite/src -Ithirdparty/icu4c
 //go:cc flags -D__x86_64__ -- core/config/engine.cpp core/os/os.cpp
 //go:cc undef
-//go:cc extern gd_on_*
+//go:cc extern gd_on_* gd_cc_*
 
 //go:cc files compiler_gd/shadow/platform/register_platform_apis.gen.cpp core/*.cpp core/config/*.cpp
 //go:cc files core/crypto/*.cpp !core/crypto/crypto_core.cpp core/debugger/*.cpp core/error/*.cpp

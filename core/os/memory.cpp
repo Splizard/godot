@@ -209,6 +209,22 @@ uint64_t Memory::get_mem_available() {
 	return -1; // 0xFFFF...
 }
 
+#ifdef __GD_CC__
+// compiler.gd (__GD_CC__): what is allocated is in Go's heap, which the
+// collector frees of what nothing points to, whether it was freed or not, and
+// which has the program's Go in it too: so Go's runtime says what is in use
+// (compiler_gd/memory.go), in any build.
+extern "C" uint64_t gd_cc_memory_usage();
+extern "C" uint64_t gd_cc_memory_max_usage();
+
+uint64_t Memory::get_mem_usage() {
+	return gd_cc_memory_usage();
+}
+
+uint64_t Memory::get_mem_max_usage() {
+	return gd_cc_memory_max_usage();
+}
+#else
 uint64_t Memory::get_mem_usage() {
 #ifdef DEBUG_ENABLED
 	return _current_mem_usage.get();
@@ -224,6 +240,7 @@ uint64_t Memory::get_mem_max_usage() {
 	return 0;
 #endif
 }
+#endif // __GD_CC__
 
 _GlobalNil::_GlobalNil() {
 	left = this;
