@@ -233,7 +233,33 @@ GDScriptFunction::GDScriptFunction() {
 #endif
 }
 
+#ifdef __GD_CC__
+uint8_t *GDScriptFunction::_take_stack(uint32_t p_size) {
+	stack_cache_lock.lock();
+	uint8_t *stack = stack_cached > 0 ? stack_cache[--stack_cached] : nullptr;
+	stack_cache_lock.unlock();
+	return stack ? stack : (uint8_t *)malloc(p_size);
+}
+
+void GDScriptFunction::_give_back_stack(uint8_t *p_stack) {
+	stack_cache_lock.lock();
+	if (stack_cached < (int)(sizeof(stack_cache) / sizeof(stack_cache[0]))) {
+		stack_cache[stack_cached++] = p_stack;
+		p_stack = nullptr;
+	}
+	stack_cache_lock.unlock();
+	if (p_stack) {
+		free(p_stack);
+	}
+}
+#endif
+
 GDScriptFunction::~GDScriptFunction() {
+#ifdef __GD_CC__
+	for (int i = 0; i < stack_cached; i++) {
+		free(stack_cache[i]);
+	}
+#endif
 	get_script()->member_functions.erase(name);
 
 	for (int i = 0; i < lambdas.size(); i++) {

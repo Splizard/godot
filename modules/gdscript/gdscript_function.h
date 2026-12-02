@@ -34,6 +34,7 @@
 
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
+#include "core/os/spin_lock.h"
 #include "core/os/thread.h"
 #include "core/string/string_name.h"
 #include "core/templates/pair.h"
@@ -488,6 +489,18 @@ public:
 	StringName get_global_name(int p_idx) const;
 
 	Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr);
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): the stacks of calls that returned, used
+	// again by the next calls (gdscript_vm.cpp). Memory that alloca gives
+	// is new each call: the runtime learns again what each Variant in it
+	// is, and makes a new box for the object in each that holds one. A
+	// stack of this function has its Variants where the last one had.
+	SpinLock stack_cache_lock;
+	uint8_t *stack_cache[32] = {};
+	int stack_cached = 0;
+	uint8_t *_take_stack(uint32_t p_size);
+	void _give_back_stack(uint8_t *p_stack);
+#endif
 	void debug_get_stack_member_state(int p_line, List<Pair<StringName, int>> *r_stackvars) const;
 
 #ifdef DEBUG_ENABLED

@@ -538,6 +538,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	int defarg = 0;
 
 	uint32_t alloca_size = 0;
+#ifdef __GD_CC__
+	uint8_t *cc_stack = nullptr; // given back at the end (_give_back_stack)
+#endif
 	GDScript *script;
 	int ip = 0;
 	int line = _initial_line;
@@ -579,7 +582,12 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 		alloca_size = sizeof(Variant *) * FIXED_ADDRESSES_MAX + sizeof(Variant *) * _instruction_args_size + sizeof(Variant) * _stack_size;
 
+#ifdef __GD_CC__
+		uint8_t *aptr = _take_stack(alloca_size);
+		cc_stack = aptr;
+#else
 		uint8_t *aptr = (uint8_t *)alloca(alloca_size);
+#endif
 		stack = (Variant *)aptr;
 
 		const int non_vararg_arg_count = MIN(p_argcount, _argument_count);
@@ -4046,6 +4054,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
 		stack[i].~Variant();
 	}
+#ifdef __GD_CC__
+	if (cc_stack) {
+		_give_back_stack(cc_stack);
+	}
+#endif
 
 	call_depth--;
 
