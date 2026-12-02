@@ -30,6 +30,9 @@
 
 #pragma once
 
+#ifdef __GD_CC__
+#include <string.h> // __cc_union_move
+#endif
 #include "core/core_string_names.h" // IWYU pragma: export. Make available everywhere.
 #include "core/error/error_macros.h"
 #include "core/io/ip_address.h"
@@ -856,7 +859,13 @@ public:
 		}
 		clear();
 		type = p_variant.type;
+#ifdef __GD_CC__
+		// compiler.gd (__GD_CC__): the value moves with the union, where
+		// a copy of the union gets a value of its own, a new String.
+		__cc_union_move(&_data, &p_variant._data, sizeof(_data));
+#else
 		_data = p_variant._data;
+#endif
 		p_variant.type = NIL;
 	}
 
@@ -866,7 +875,13 @@ public:
 	Variant(const Variant &p_variant);
 	Variant(Variant &&p_variant) {
 		type = p_variant.type;
+#ifdef __GD_CC__
+		// compiler.gd (__GD_CC__): the value moves with the union, where
+		// a copy of the union gets a value of its own, a new String.
+		__cc_union_move(&_data, &p_variant._data, sizeof(_data));
+#else
 		_data = p_variant._data;
+#endif
 		p_variant.type = NIL;
 	}
 	_FORCE_INLINE_ Variant() {}
