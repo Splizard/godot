@@ -545,6 +545,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 #ifdef __GD_CC__
 	uint8_t *cc_stack = nullptr; // given back at the end (_give_back_stack)
 	CCStackViews cc_views; // the slices that the stack is indexed by
+	std::__go_slice<Variant> variant_spans[ADDR_TYPE_MAX];
+#define GD_CC_STACK(m_index) (*std::__go_SliceAt(&variant_spans[ADDR_TYPE_STACK], (size_t)(m_index)))
+#else
+#define GD_CC_STACK(m_index) stack[m_index]
 #endif
 	GDScript *script;
 	int ip = 0;
@@ -554,6 +558,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		// Use existing (supplied) state (awaited).
 		stack = (Variant *)p_state->stack.ptr();
 		instruction_args = (Variant **)&p_state->stack.ptr()[sizeof(Variant) * p_state->stack_size]; // `ptr()` to avoid bounds check.
+#ifdef __GD_CC__
+		std::__go_SliceOf(&variant_spans[ADDR_TYPE_STACK], stack, (size_t)_stack_size);
+		std::__go_SliceOf(&cc_views.args, instruction_args, (size_t)_instruction_args_size);
+#endif
 		line = p_state->line;
 		ip = p_state->ip;
 		alloca_size = p_state->stack.size();
@@ -594,17 +602,27 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		uint8_t *aptr = (uint8_t *)alloca(alloca_size);
 #endif
 		stack = (Variant *)aptr;
+#ifdef __GD_CC__
+		if (std::__go_SliceLen(&cc_views.stack) == 0) {
+			// A stack that is new: its slices are made, once.
+			std::__go_SliceOf(&cc_views.stack, stack, (size_t)_stack_size);
+			if (_instruction_args_size) {
+				std::__go_SliceOf(&cc_views.args, (Variant **)&aptr[sizeof(Variant) * _stack_size], (size_t)_instruction_args_size);
+			}
+		}
+		std::__go_SliceTake(&variant_spans[ADDR_TYPE_STACK], &cc_views.stack);
+#endif
 
 		const int non_vararg_arg_count = MIN(p_argcount, _argument_count);
 		for (int i = 0; i < non_vararg_arg_count; i++) {
 			if (!argument_types[i].has_type()) {
-				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(*p_args[i]));
 				continue;
 			}
 			// If types already match, don't call Variant::construct(). Constructors of some types
 			// (e.g. packed arrays) do copies, whereas they pass by reference when inside a Variant.
 			if (argument_types[i].is_type(*p_args[i], false)) {
-				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(*p_args[i]));
 				continue;
 			}
 			if (!argument_types[i].is_type(*p_args[i], true)) {
@@ -619,11 +637,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					const GDScriptDataType &arg_key_type = argument_types[i].get_container_element_type_or_variant(0);
 					const GDScriptDataType &arg_value_type = argument_types[i].get_container_element_type_or_variant(1);
 					Dictionary dict(p_args[i]->operator Dictionary(), arg_key_type.builtin_type, arg_key_type.native_type, arg_key_type.script_type, arg_value_type.builtin_type, arg_value_type.native_type, arg_value_type.script_type);
-					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(dict));
+					memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(dict));
 				} else if (argument_types[i].builtin_type == Variant::ARRAY && argument_types[i].has_container_element_type(0)) {
 					const GDScriptDataType &arg_type = argument_types[i].container_element_types[0];
 					Array array(p_args[i]->operator Array(), arg_type.builtin_type, arg_type.native_type, arg_type.script_type);
-					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(array));
+					memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(array));
 				} else {
 					Variant variant;
 					Variant::construct(argument_types[i].builtin_type, variant, &p_args[i], 1, r_err);
@@ -634,19 +652,19 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 						call_depth--;
 						return _get_default_variant_for_data_type(return_type);
 					}
-					memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(variant));
+					memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(variant));
 				}
 			} else {
-				memnew_placement(&stack[i + FIXED_ADDRESSES_MAX], Variant(*p_args[i]));
+				memnew_placement(&GD_CC_STACK(i + FIXED_ADDRESSES_MAX), Variant(*p_args[i]));
 			}
 		}
 		for (int i = non_vararg_arg_count + FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
-			memnew_placement(&stack[i], Variant);
+			memnew_placement(&GD_CC_STACK(i), Variant);
 		}
 
 		if (is_vararg()) {
 			Array vararg;
-			stack[_vararg_index] = vararg;
+			GD_CC_STACK(_vararg_index) = vararg;
 			if (p_argcount > _argument_count) {
 				vararg.resize(p_argcount - _argument_count);
 				for (int i = 0; i < p_argcount - _argument_count; i++) {
@@ -662,23 +680,23 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		}
 
 		for (const Pair<int, Variant::Type> &E : temporary_slots) {
-			type_init_function_table[E.second](&stack[E.first]);
+			type_init_function_table[E.second](&GD_CC_STACK(E.first));
 		}
 	}
 
 	if (p_instance) {
-		memnew_placement(&stack[ADDR_STACK_SELF], Variant(p_instance->owner));
+		memnew_placement(&GD_CC_STACK(ADDR_STACK_SELF), Variant(p_instance->owner));
 		script = p_instance->script.ptr();
 	} else {
-		memnew_placement(&stack[ADDR_STACK_SELF], Variant);
+		memnew_placement(&GD_CC_STACK(ADDR_STACK_SELF), Variant);
 		script = _script;
 	}
 
 	// We must call a `Variant` constructor here, as accessing an object without doing so is undefined behavior.
-	memnew_placement(&stack[ADDR_STACK_CLASS], Variant);
-	VariantInternal::object_assign_without_ref_unsafe(&stack[ADDR_STACK_CLASS], script);
+	memnew_placement(&GD_CC_STACK(ADDR_STACK_CLASS), Variant);
+	VariantInternal::object_assign_without_ref_unsafe(&GD_CC_STACK(ADDR_STACK_CLASS), script);
 
-	memnew_placement(&stack[ADDR_STACK_NIL], Variant);
+	memnew_placement(&GD_CC_STACK(ADDR_STACK_NIL), Variant);
 
 	String err_text;
 
@@ -776,14 +794,6 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	// address is then an index that Go checks against the length: the
 	// address of an element made from the array's pointer is checked by
 	// the runtime each time, and an instruction has several.
-	std::__go_slice<Variant> variant_spans[ADDR_TYPE_MAX];
-	if (std::__go_SliceLen(&cc_views.stack) == 0) {
-		// A stack that is new, or the one of a call that goes on
-		// after it waited.
-		std::__go_SliceOf(&cc_views.stack, stack, (size_t)_stack_size);
-		std::__go_SliceOf(&cc_views.args, instruction_args, (size_t)(instruction_args ? _instruction_args_size : 0));
-	}
-	std::__go_SliceTake(&variant_spans[ADDR_TYPE_STACK], &cc_views.stack);
 	variant_spans[ADDR_TYPE_CONSTANT] = cc_constants;
 	std::__go_SliceOf(&variant_spans[ADDR_TYPE_MEMBER], variant_addresses[ADDR_TYPE_MEMBER], (size_t)(p_instance ? p_instance->members.size() : 0));
 #endif
@@ -2662,7 +2672,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 					// First `FIXED_ADDRESSES_MAX` stack addresses are special, so we just skip them here.
 					for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
-						memnew_placement(&gdfs->state.stack.write[sizeof(Variant) * i], Variant(stack[i]));
+						memnew_placement(&gdfs->state.stack.write[sizeof(Variant) * i], Variant(GD_CC_STACK(i)));
 					}
 					gdfs->state.stack_size = _stack_size;
 					gdfs->state.ip = ip + 2;
@@ -4078,11 +4088,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 	// We deliberately avoid calling the destructor for `ADDR_STACK_CLASS`, since we initialized it
 	// without incrementing any reference count that it might have.
-	stack[ADDR_STACK_SELF].~Variant();
-	stack[ADDR_STACK_NIL].~Variant();
+	GD_CC_STACK(ADDR_STACK_SELF).~Variant();
+	GD_CC_STACK(ADDR_STACK_NIL).~Variant();
 
 	for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
-		stack[i].~Variant();
+		GD_CC_STACK(i).~Variant();
 	}
 #ifdef __GD_CC__
 	if (cc_stack) {

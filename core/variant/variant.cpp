@@ -2506,8 +2506,16 @@ Variant::Variant(const ::RID &p_rid) :
 
 Variant::Variant(const Object *p_object) :
 		type(OBJECT) {
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): the object's data is asked for once (it is
+	// in an object of its own, which each _get_obj looks up).
+	ObjData &obj_data = _get_obj();
+	obj_data = ObjData();
+	obj_data.ref_pointer(const_cast<Object *>(p_object));
+#else
 	_get_obj() = ObjData();
 	_get_obj().ref_pointer(const_cast<Object *>(p_object));
+#endif
 }
 
 Variant::Variant(const Callable &p_callable) :
