@@ -39,6 +39,17 @@
 #include <initializer_list>
 #include <type_traits>
 
+#ifdef __GD_CC__
+// compiler.gd (__GD_CC__): the elements as a slice of Go's too. They are
+// checked when the array is made or moved, and operator[] is then an
+// index that Go checks: the address made from the pointer is checked by
+// the runtime at every use when the element has pointers.
+#include <__go_slice>
+#define GD_CC_LV_SYNC() std::__go_SliceOf(&_cc_view, data, (size_t)capacity)
+#else
+#define GD_CC_LV_SYNC()
+#endif
+
 // If tight, it grows strictly as much as needed.
 // Otherwise, it grows exponentially (the default and what you want in most cases).
 template <typename T, typename U = uint32_t, bool force_trivial = false, bool tight = false>
@@ -49,6 +60,9 @@ private:
 	U count = 0;
 	U capacity = 0;
 	T *data = nullptr;
+#ifdef __GD_CC__
+	std::__go_slice<T> _cc_view{};
+#endif
 
 	template <bool p_init>
 	void _resize(U p_size) {
@@ -157,6 +171,7 @@ public:
 			memfree(data);
 			data = nullptr;
 			capacity = 0;
+			GD_CC_LV_SYNC();
 		}
 	}
 	_FORCE_INLINE_ bool is_empty() const { return count == 0; }
@@ -177,6 +192,7 @@ public:
 			}
 			data = (T *)memrealloc(data, capacity * sizeof(T));
 			CRASH_COND_MSG(!data, "Out of memory");
+			GD_CC_LV_SYNC();
 		} else if (p_size < count) {
 			WARN_VERBOSE("reserve() called with a capacity smaller than the current size. This is likely a mistake.");
 		}
@@ -200,11 +216,19 @@ public:
 
 	_FORCE_INLINE_ const T &operator[](U p_index) const {
 		CRASH_BAD_UNSIGNED_INDEX(p_index, count);
+#ifdef __GD_CC__
+		return *std::__go_SliceAt(&_cc_view, (size_t)p_index);
+#else
 		return data[p_index];
+#endif
 	}
 	_FORCE_INLINE_ T &operator[](U p_index) {
 		CRASH_BAD_UNSIGNED_INDEX(p_index, count);
+#ifdef __GD_CC__
+		return *std::__go_SliceAt(&_cc_view, (size_t)p_index);
+#else
 		return data[p_index];
+#endif
 	}
 
 	struct Iterator {
@@ -364,6 +388,9 @@ public:
 		p_from.data = nullptr;
 		p_from.count = 0;
 		p_from.capacity = 0;
+#ifdef __GD_CC__
+		std::__go_SliceTake(&_cc_view, &p_from._cc_view);
+#endif
 	}
 
 	inline void operator=(const LocalVector &p_from) {
@@ -391,6 +418,9 @@ public:
 		p_from.data = nullptr;
 		p_from.count = 0;
 		p_from.capacity = 0;
+#ifdef __GD_CC__
+		std::__go_SliceTake(&_cc_view, &p_from._cc_view);
+#endif
 	}
 	inline void operator=(Vector<T> &&p_from) {
 		resize(p_from.size());
