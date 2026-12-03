@@ -234,16 +234,25 @@ GDScriptFunction::GDScriptFunction() {
 }
 
 #ifdef __GD_CC__
-uint8_t *GDScriptFunction::_take_stack(uint32_t p_size) {
+uint8_t *GDScriptFunction::_take_stack(uint32_t p_size, CCStackViews *r_views) {
 	stack_cache_lock.lock();
-	uint8_t *stack = stack_cached > 0 ? stack_cache[--stack_cached] : nullptr;
+	uint8_t *stack = nullptr;
+	if (stack_cached > 0) {
+		stack = stack_cache[--stack_cached];
+		CCStackViews *v = &stack_cache_views[stack_cached];
+		std::__go_SliceTake(&r_views->stack, &v->stack);
+		std::__go_SliceTake(&r_views->args, &v->args);
+	}
 	stack_cache_lock.unlock();
 	return stack ? stack : (uint8_t *)malloc(p_size);
 }
 
-void GDScriptFunction::_give_back_stack(uint8_t *p_stack) {
+void GDScriptFunction::_give_back_stack(uint8_t *p_stack, CCStackViews *p_views) {
 	stack_cache_lock.lock();
 	if (stack_cached < (int)(sizeof(stack_cache) / sizeof(stack_cache[0]))) {
+		CCStackViews *v = &stack_cache_views[stack_cached];
+		std::__go_SliceTake(&v->stack, &p_views->stack);
+		std::__go_SliceTake(&v->args, &p_views->args);
 		stack_cache[stack_cached++] = p_stack;
 		p_stack = nullptr;
 	}

@@ -197,6 +197,9 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		function->_constant_count = constant_map.size();
 		function->constants.resize(constant_map.size());
 		function->_constants_ptr = function->constants.ptrw();
+#ifdef __GD_CC__
+		std::__go_SliceOf(&function->cc_constants, function->_constants_ptr, (size_t)function->_constant_count);
+#endif
 		for (const KeyValue<Variant, int> &K : constant_map) {
 			function->constants.write[K.value] = K.key;
 		}
@@ -206,6 +209,9 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	} else {
 		function->_constants_ptr = nullptr;
 		function->_constant_count = 0;
+#ifdef __GD_CC__
+		std::__go_SliceOf(&function->cc_constants, (Variant *)nullptr, (size_t)0);
+#endif
 	}
 
 	if (name_map.size()) {

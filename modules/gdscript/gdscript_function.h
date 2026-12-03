@@ -30,6 +30,10 @@
 
 #pragma once
 
+#ifdef __GD_CC__
+#include <__go_slice>
+#endif
+
 #include "gdscript_utility_functions.h"
 
 #include "core/object/ref_counted.h"
@@ -495,11 +499,21 @@ public:
 	// is new each call: the runtime learns again what each Variant in it
 	// is, and makes a new box for the object in each that holds one. A
 	// stack of this function has its Variants where the last one had.
+	// A stack is kept with the slices of Go's that the interpreter
+	// indexes it by (its Variants, and the pointers to the arguments of
+	// an instruction), which are checked when they are made: once for a
+	// stack, not once for a call. The constants have theirs for good.
+	struct CCStackViews {
+		std::__go_slice<Variant> stack{};
+		std::__go_slice<Variant *> args{};
+	};
 	SpinLock stack_cache_lock;
 	uint8_t *stack_cache[32] = {};
+	CCStackViews stack_cache_views[32];
 	int stack_cached = 0;
-	uint8_t *_take_stack(uint32_t p_size);
-	void _give_back_stack(uint8_t *p_stack);
+	std::__go_slice<Variant> cc_constants{};
+	uint8_t *_take_stack(uint32_t p_size, CCStackViews *r_views);
+	void _give_back_stack(uint8_t *p_stack, CCStackViews *p_views);
 #endif
 	void debug_get_stack_member_state(int p_line, List<Pair<StringName, int>> *r_stackvars) const;
 

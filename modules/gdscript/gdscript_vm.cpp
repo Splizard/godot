@@ -544,6 +544,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	uint32_t alloca_size = 0;
 #ifdef __GD_CC__
 	uint8_t *cc_stack = nullptr; // given back at the end (_give_back_stack)
+	CCStackViews cc_views; // the slices that the stack is indexed by
 #endif
 	GDScript *script;
 	int ip = 0;
@@ -587,7 +588,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		alloca_size = sizeof(Variant *) * FIXED_ADDRESSES_MAX + sizeof(Variant *) * _instruction_args_size + sizeof(Variant) * _stack_size;
 
 #ifdef __GD_CC__
-		uint8_t *aptr = _take_stack(alloca_size);
+		uint8_t *aptr = _take_stack(alloca_size, &cc_views);
 		cc_stack = aptr;
 #else
 		uint8_t *aptr = (uint8_t *)alloca(alloca_size);
@@ -736,20 +737,22 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 #ifdef __GD_CC__
 #define GD_CC_VARIANT_AT(m_type, m_index) std::__go_SliceAt(&variant_spans[m_type], (size_t)(m_index))
+#define GD_CC_INSTRUCTION_ARG(m_index) (*std::__go_SliceAt(&cc_views.args, (size_t)(m_index)))
 #else
 #define GD_CC_VARIANT_AT(m_type, m_index) (&variant_addresses[m_type][m_index])
+#define GD_CC_INSTRUCTION_ARG(m_index) instruction_args[m_index]
 #endif
 
 #define LOAD_INSTRUCTION_ARGS \
 	int instr_arg_count = _code_ptr[ip + 1]; \
 	for (int i = 0; i < instr_arg_count; i++) { \
 		GET_VARIANT_PTR(v, i + 1); \
-		instruction_args[i] = v; \
+		GD_CC_INSTRUCTION_ARG(i) = v; \
 	} \
 	ip += 1; // Offset to skip instruction argcount.
 
 #define GET_INSTRUCTION_ARG(m_v, m_idx) \
-	Variant *m_v = instruction_args[m_idx]
+	Variant *m_v = GD_CC_INSTRUCTION_ARG(m_idx)
 
 #ifdef DEBUG_ENABLED
 	uint64_t function_start_time = 0;
@@ -774,8 +777,14 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	// address of an element made from the array's pointer is checked by
 	// the runtime each time, and an instruction has several.
 	std::__go_slice<Variant> variant_spans[ADDR_TYPE_MAX];
-	std::__go_SliceOf(&variant_spans[ADDR_TYPE_STACK], stack, (size_t)_stack_size);
-	std::__go_SliceOf(&variant_spans[ADDR_TYPE_CONSTANT], _constants_ptr, (size_t)_constant_count);
+	if (std::__go_SliceLen(&cc_views.stack) == 0) {
+		// A stack that is new, or the one of a call that goes on
+		// after it waited.
+		std::__go_SliceOf(&cc_views.stack, stack, (size_t)_stack_size);
+		std::__go_SliceOf(&cc_views.args, instruction_args, (size_t)(instruction_args ? _instruction_args_size : 0));
+	}
+	std::__go_SliceTake(&variant_spans[ADDR_TYPE_STACK], &cc_views.stack);
+	variant_spans[ADDR_TYPE_CONSTANT] = cc_constants;
 	std::__go_SliceOf(&variant_spans[ADDR_TYPE_MEMBER], variant_addresses[ADDR_TYPE_MEMBER], (size_t)(p_instance ? p_instance->members.size() : 0));
 #endif
 
@@ -4077,7 +4086,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	}
 #ifdef __GD_CC__
 	if (cc_stack) {
-		_give_back_stack(cc_stack);
+		std::__go_SliceTake(&cc_views.stack, &variant_spans[ADDR_TYPE_STACK]);
+		_give_back_stack(cc_stack, &cc_views);
 	}
 #endif
 
