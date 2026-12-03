@@ -30,6 +30,10 @@
 
 #include "gdscript.h"
 #include "gdscript_function.h"
+
+#ifdef __GD_CC__
+#include <__go_slice>
+#endif
 #include "gdscript_lambda_callable.h"
 
 #include "core/object/class_db.h"
@@ -710,7 +714,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			} \
 			OPCODE_BREAK; \
 		} \
-		m_v = &variant_addresses[address_type][address_index]; \
+		m_v = GD_CC_VARIANT_AT(address_type, address_index); \
 		if (unlikely(!m_v)) \
 			OPCODE_BREAK; \
 	}
@@ -723,12 +727,18 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	Variant *m_v; \
 	{ \
 		int address = _code_ptr[ip + 1 + (m_code_ofs)]; \
-		m_v = &variant_addresses[(address & ADDR_TYPE_MASK) >> ADDR_BITS][address & ADDR_MASK]; \
+		m_v = GD_CC_VARIANT_AT((address & ADDR_TYPE_MASK) >> ADDR_BITS, address & ADDR_MASK); \
 		if (unlikely(!m_v)) \
 			OPCODE_BREAK; \
 	}
 
 #endif // DEBUG_ENABLED
+
+#ifdef __GD_CC__
+#define GD_CC_VARIANT_AT(m_type, m_index) std::__go_SliceAt(&variant_spans[m_type], (size_t)(m_index))
+#else
+#define GD_CC_VARIANT_AT(m_type, m_index) (&variant_addresses[m_type][m_index])
+#endif
 
 #define LOAD_INSTRUCTION_ARGS \
 	int instr_arg_count = _code_ptr[ip + 1]; \
@@ -757,6 +767,17 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 	bool awaited = false;
 	Variant *variant_addresses[ADDR_TYPE_MAX] = { stack, _constants_ptr, p_instance ? p_instance->members.ptrw() : nullptr };
+#ifdef __GD_CC__
+	// compiler.gd (__GD_CC__): the three arrays as slices of Go's. Their
+	// Variants are checked here, once for the call, and an operand's
+	// address is then an index that Go checks against the length: the
+	// address of an element made from the array's pointer is checked by
+	// the runtime each time, and an instruction has several.
+	std::__go_slice<Variant> variant_spans[ADDR_TYPE_MAX];
+	std::__go_SliceOf(&variant_spans[ADDR_TYPE_STACK], stack, (size_t)_stack_size);
+	std::__go_SliceOf(&variant_spans[ADDR_TYPE_CONSTANT], _constants_ptr, (size_t)_constant_count);
+	std::__go_SliceOf(&variant_spans[ADDR_TYPE_MEMBER], variant_addresses[ADDR_TYPE_MEMBER], (size_t)(p_instance ? p_instance->members.size() : 0));
+#endif
 
 #ifdef DEBUG_ENABLED
 	OPCODE_WHILE(ip < _code_size) {
