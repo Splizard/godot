@@ -35,6 +35,7 @@
 #include "core/extension/gdextension.h"
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
+#include "core/templates/hash_map.h"
 #include "core/version.h"
 
 Vector<SharedObject> GDExtensionLibraryLoader::find_extension_dependencies(const String &p_path, Ref<ConfigFile> p_config, std::function<bool(String)> p_has_feature) {
@@ -175,10 +176,24 @@ String GDExtensionLibraryLoader::find_extension_library(const String &p_path, Re
 	return String();
 }
 
+static HashMap<String, GDExtensionLibraryLoader::Format> &library_formats() {
+	static HashMap<String, GDExtensionLibraryLoader::Format> formats;
+	return formats;
+}
+
+void GDExtensionLibraryLoader::register_format(const String &p_file_extension, const Format &p_format) {
+	library_formats()[p_file_extension] = p_format;
+}
+
 Error GDExtensionLibraryLoader::open_library(const String &p_path) {
 	Error err = parse_gdextension_file(p_path);
 	if (err != OK) {
 		return err;
+	}
+
+	if (const Format *found = library_formats().getptr(library_path.get_extension().to_lower())) {
+		format = found;
+		return found->open(library_path, library);
 	}
 
 	String abs_path = ProjectSettings::get_singleton()->globalize_path(library_path);
@@ -223,11 +238,15 @@ Error GDExtensionLibraryLoader::initialize(GDExtensionInterfaceGetProcAddress p_
 
 	void *entry_funcptr = nullptr;
 
-	Error err = OS::get_singleton()->get_dynamic_library_symbol_handle(library, entry_symbol, entry_funcptr, false);
+	if (format) {
+		entry_funcptr = (void *)format->entry;
+	} else {
+		Error err = OS::get_singleton()->get_dynamic_library_symbol_handle(library, entry_symbol, entry_funcptr, false);
 
-	if (err != OK) {
-		ERR_PRINT(vformat("GDExtension entry point '%s' not found in library %s.", entry_symbol, library_path));
-		return err;
+		if (err != OK) {
+			ERR_PRINT(vformat("GDExtension entry point '%s' not found in library %s.", entry_symbol, library_path));
+			return err;
+		}
 	}
 
 	GDExtensionInitializationFunction initialization_function = (GDExtensionInitializationFunction)entry_funcptr;
@@ -243,6 +262,14 @@ Error GDExtensionLibraryLoader::initialize(GDExtensionInterfaceGetProcAddress p_
 }
 
 void GDExtensionLibraryLoader::close_library() {
+	if (format) {
+		if (format->close) {
+			format->close(library);
+		}
+		library = nullptr;
+		format = nullptr;
+		return;
+	}
 	OS::get_singleton()->close_dynamic_library(library);
 	library = nullptr;
 }
@@ -362,7 +389,9 @@ Error GDExtensionLibraryLoader::parse_gdextension_file(const String &p_path) {
 		}
 	}
 
-	library_path = find_extension_library(p_path, config, [](const String &p_feature) { return OS::get_singleton()->has_feature(p_feature); });
+	// (A format that the engine loads is a feature by its name, so that a
+	// library of it can have an entry that only such an engine matches.)
+	library_path = find_extension_library(p_path, config, [](const String &p_feature) { return OS::get_singleton()->has_feature(p_feature) || library_formats().has(p_feature); });
 
 	if (library_path.is_empty()) {
 		const String os_arch = OS::get_singleton()->get_name().to_lower() + "." + Engine::get_singleton()->get_architecture_name();

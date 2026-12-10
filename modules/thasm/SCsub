@@ -1,0 +1,31 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+# An extension whose library is a thasm program (a .thasm file: Go that
+# compiler.gd compiled for GOOS=godot GOARCH=thasm and its thasm command
+# translated) is run by this module, where the engine cannot load code.
+#
+# thimble.c, entry.S, direct.inc, gdhost.inc, gdhost.gen.inc and generate.py
+# are compiler.gd's (misc/thimble), and gd.h, gd.c and
+# gdextension_interface.h are graphics.gd's: gdhost.gen.inc is generated
+# from that gd.h (generate.py).
+#
+# thimble_set.S is the engine's set of gadgets (thasm -set), which is not
+# kept here for its size: a program is translated with the same set
+# (THASM_SET), and one of another set is refused when it is loaded.
+
+env_thasm = env_modules.Clone()
+env_thasm.disable_warnings()
+env_thasm.Append(CPPDEFINES=[("THIMBLE_HOST", '\\"gdhost.inc\\"')])
+
+env_thasm.add_source_files(env.modules_sources, "register_types.cpp")
+# (thimble.c includes the host's files by a name that the build gives it,
+# which the scan for what a file includes does not follow.)
+thimble_objects = []
+env_thasm.add_source_files(thimble_objects, ["thimble.c", "thimble_extra.c"])
+env_thasm.Depends(thimble_objects, ["gdhost.inc", "gdhost.gen.inc", "direct.inc"])
+env.modules_sources += thimble_objects
+env_thasm.add_source_files(env.modules_sources, ["entry.S", "thimble_set.S"])

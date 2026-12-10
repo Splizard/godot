@@ -68,6 +68,25 @@ private:
 #endif
 
 public:
+	// A library that is not the platform's kind of dynamic library is one
+	// of a format that a module loads, which is known by the extension of
+	// the library's file (see register_format): open reads it (the path
+	// is a resource's), entry is the extension's entry point in place of
+	// the library's symbol for it, and close is for what open returned.
+	// The format's extension is also a feature of the engine's for an
+	// extension's libraries: "ios.arm64.thasm" is an entry for an engine
+	// that loads .thasm files, which it has in place of "ios.arm64".
+	struct Format {
+		Error (*open)(const String &p_path, void *&r_library) = nullptr;
+		GDExtensionInitializationFunction entry = nullptr;
+		void (*close)(void *p_library) = nullptr;
+	};
+	static void register_format(const String &p_file_extension, const Format &p_format);
+
+private:
+	const Format *format = nullptr; // of the library, if it is of one.
+
+public:
 	static String find_extension_library(const String &p_path, Ref<ConfigFile> p_config, std::function<bool(String)> p_has_feature, PackedStringArray *r_tags = nullptr);
 	static Vector<SharedObject> find_extension_dependencies(const String &p_path, Ref<ConfigFile> p_config, std::function<bool(String)> p_has_feature);
 
