@@ -107,11 +107,9 @@ public:
 				uint32_t multimesh_has_custom_data : 1;
 
 				uint32_t scene_use_ambient_cubemap : 1;
+				uint32_t scene_use_reflection_color : 1;
 				uint32_t scene_use_reflection_cubemap : 1;
 				uint32_t scene_roughness_limiter_enabled : 1;
-				// The depth-only prepass of an alpha_to_coverage_opaque
-				// material: its fragment stops once its alpha is known.
-				uint32_t depth_prepass : 1;
 
 				uint32_t soft_shadow_samples : 6;
 				uint32_t penumbra_shadow_samples : 6;
@@ -131,16 +129,25 @@ public:
 				uint32_t directional_lights : 2;
 				uint32_t decals : 1;
 				uint32_t directional_light_blend_splits : 8;
+				uint32_t use_lightmap_specular : 1;
+			};
+		};
+
+		union {
+			uint32_t packed_2;
+
+			struct {
+				// `2.0` if `true`, `1.0` if `false`.
+				uint32_t luminance_multiplier : 1;
+				uint32_t material_feedback : 1;
+				// The depth-only prepass of an alpha_to_coverage_opaque
+				// material: its fragment stops once its alpha is known.
+				uint32_t depth_prepass : 1;
 				// An alpha_to_coverage_opaque material's prepass cut hard by
 				// its alpha instead, and its colour pass with no coverage
 				// (GODOT_A2C_HARD_PREPASS, render_forward_mobile.cpp).
 				uint32_t hard_prepass : 1;
 			};
-		};
-
-		union {
-			float packed_2;
-			float luminance_multiplier;
 		};
 	};
 
@@ -232,7 +239,7 @@ public:
 				h = hash_murmur3_one_32(primitive_type, h);
 				h = hash_murmur3_one_32(shader_specialization.packed_0, h);
 				h = hash_murmur3_one_32(shader_specialization.packed_1, h);
-				h = hash_murmur3_one_float(shader_specialization.packed_2, h);
+				h = hash_murmur3_one_32(shader_specialization.packed_2, h);
 				h = hash_murmur3_one_32(version, h);
 				h = hash_murmur3_one_32(render_pass, h);
 				h = hash_murmur3_one_32(wireframe, h);
@@ -383,9 +390,11 @@ public:
 	RID debug_shadow_splits_material_shader;
 	RID debug_shadow_splits_material;
 	RID default_shader_rd;
+	RID default_multiview_shader_rd; // This is lazily initialized, use "get_default_shader_rd" instead.
 
 	RID default_vec4_xform_buffer;
 	RID default_vec4_xform_uniform_set;
+	RID default_material_feedback_buffer;
 
 	RID shadow_sampler;
 
@@ -412,6 +421,7 @@ public:
 	void enable_fp16_shader_group();
 	void enable_multiview_shader_group();
 	bool is_multiview_shader_group_enabled() const;
+	RID get_default_shader_rd(bool p_is_multiview = false);
 };
 
 } // namespace RendererSceneRenderImplementation

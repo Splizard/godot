@@ -20,7 +20,7 @@ public:
 	static constexpr uint Capacity = N;
 
 	/// Default constructor
-						StaticArray() = default;
+						StaticArray() { /* We specifically don't want to initialize the union */ }
 
 	/// Constructor from initializer list
 	explicit			StaticArray(std::initializer_list<T> inList)
@@ -296,22 +296,18 @@ public:
 	}
 
 protected:
-	struct alignas(T) Storage
-	{
-		uint8			mData[sizeof(T)];
-	};
-
-	static_assert(sizeof(T) == sizeof(Storage), "Mismatch in size");
-	static_assert(alignof(T) == alignof(Storage), "Mismatch in alignment");
-
 	size_type			mSize = 0;
+	union // Prevent constructors from being called for mElements
+	{
 #ifdef __GD_CC__
-	// One more, which the pointer to the end is to: past the array it would
-	// be to what comes after it, as memory of T's to gd's cc.
-	Storage				mElements[N + 1];
+		// One more, which the pointer to the end is to: past the array it would
+		// be to what comes after it, as memory of T's to gd's cc.
+		T				mElements[N + 1];
 #else
-	Storage				mElements[N];
+		T				mElements[N];
 #endif
+		uint8			mDummy;
+	};
 };
 
 JPH_NAMESPACE_END
