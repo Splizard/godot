@@ -34,6 +34,8 @@
 
 class InputEvent;
 class NativeMenu;
+class RenderingContextDriver;
+class RenderingDevice;
 
 class DisplayServerHeadless : public DisplayServer {
 	GDSOFTCLASS(DisplayServerHeadless, DisplayServer);
@@ -53,6 +55,11 @@ private:
 	void _dispatch_input_event(const Ref<InputEvent> &p_event);
 
 	NativeMenu *native_menu = nullptr;
+
+	// A rendering device with no screen, for an editor that is asked for one
+	// with no display (see create_func).
+	RenderingContextDriver *rendering_context = nullptr;
+	RenderingDevice *rendering_device = nullptr;
 	Callable input_event_callback;
 
 protected:

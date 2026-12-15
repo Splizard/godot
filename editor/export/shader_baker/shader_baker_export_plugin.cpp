@@ -60,6 +60,23 @@ bool ShaderBakerExportPlugin::_is_active(const Vector<String> &p_features) const
 
 bool ShaderBakerExportPlugin::_initialize_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
 	shader_container_driver = p_preset->get_project_setting("rendering/rendering_device/driver");
+
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+	// A pack for the PlayStation 5 is exported with the preset of another
+	// platform, one that has the custom feature "ps5". The driver to bake for
+	// is then the console's: the project's `.ps5` override of the setting, or
+	// the setting itself without the overrides of the preset's platform.
+	if (p_preset->get_custom_features().remove_char(' ').split(",").has("ps5")) {
+		Variant driver = ProjectSettings::get_singleton()->get("rendering/rendering_device/driver.ps5");
+		if (driver.get_type() != Variant::STRING || String(driver).is_empty()) {
+			driver = ProjectSettings::get_singleton()->get("rendering/rendering_device/driver");
+		}
+		if (driver.get_type() == Variant::STRING && !String(driver).is_empty()) {
+			shader_container_driver = driver;
+		}
+	}
+#endif
+
 	ERR_FAIL_COND_V_MSG(shader_container_driver.is_empty(), false, "Invalid `rendering/rendering_device/driver` setting, disabling shader baking.");
 
 	for (Ref<ShaderBakerExportPluginPlatform> platform : platforms) {

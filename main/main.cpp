@@ -2618,6 +2618,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 #ifdef METAL_ENABLED
 			available_drivers.push_back("metal");
 #endif
+#ifdef AGC_ENABLED
+			available_drivers.push_back("agc");
+#endif
 		}
 #endif // RD_ENABLED
 

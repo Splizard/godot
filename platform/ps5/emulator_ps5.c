@@ -107,3 +107,23 @@ int chdir(const char *p_path) {
 	strcpy(directory, p_path);
 	return 0;
 }
+
+// A condition that was never waited on is nothing yet to the system (it
+// makes one at its first use), and an emulator has no ending of nothing.
+int scePthreadCondDestroy(void **p_condition);
+int scePthreadMutexDestroy(void **p_mutex);
+
+int pthread_cond_destroy(void *p_condition) {
+	if (p_condition == NULL || *(void **)p_condition == NULL) {
+		return 0;
+	}
+	return scePthreadCondDestroy((void **)p_condition) ? EINVAL : 0;
+}
+
+// (nor of a mutex that was never locked.)
+int pthread_mutex_destroy(void *p_mutex) {
+	if (p_mutex == NULL || *(void **)p_mutex == NULL) {
+		return 0;
+	}
+	return scePthreadMutexDestroy((void **)p_mutex) ? EINVAL : 0;
+}

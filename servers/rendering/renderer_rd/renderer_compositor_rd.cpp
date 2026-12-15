@@ -217,6 +217,11 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 		return;
 	}
 
+	if (DisplayServer::get_singleton()->get_name() == "headless") {
+		// A rendering device with no display has no screen to show it on.
+		return;
+	}
+
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.

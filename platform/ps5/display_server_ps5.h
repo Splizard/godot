@@ -32,10 +32,22 @@
 
 #include "servers/display/display_server_headless.h"
 
-// The console with nothing drawn to its screen yet: a display server that
-// is the headless one, with the console's controller.
+#if defined(RD_ENABLED)
+class RenderingContextDriver;
+class RenderingDevice;
+#endif
+
+// The console: a display server that is the headless one, with the console's
+// controller, and with its screen when the rendering driver is the console's
+// own ("agc"). With any other driver nothing is drawn.
 class DisplayServerPS5 : public DisplayServerHeadless {
 	GDSOFTCLASS(DisplayServerPS5, DisplayServerHeadless);
+
+#if defined(RD_ENABLED)
+	// What draws to the screen, when something does.
+	RenderingContextDriver *rendering_context = nullptr;
+	RenderingDevice *rendering_device = nullptr;
+#endif
 
 	// What the controller last had, to tell what changed.
 	bool connected = false;
@@ -49,7 +61,21 @@ public:
 
 	void process_events() override;
 
+	// (the screen is the size that it is, whatever a window is asked to be.)
+	Size2i screen_get_size(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
+	Rect2i screen_get_usable_rect(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
+	void window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+	Size2i window_get_size(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
+	Size2i window_get_size_with_decorations(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
+	void window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+	DisplayServerEnums::VSyncMode window_get_vsync_mode(DisplayServerEnums::WindowID p_window) const override;
+
+	// (the screen is drawn to when there is something that draws to it.)
+	bool window_can_draw(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
+	bool can_any_window_draw() const override;
+
 	static void register_ps5_driver();
 
-	DisplayServerPS5();
+	DisplayServerPS5(const String &p_rendering_driver, DisplayServerEnums::VSyncMode p_vsync_mode, Error &r_error);
+	~DisplayServerPS5();
 };

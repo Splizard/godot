@@ -204,6 +204,10 @@
 #ifdef METAL_ENABLED
 #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_metal.h"
 #endif
+
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+#include "editor/shader/shader_baker/shader_baker_export_plugin_platform_agc.h"
+#endif
 #endif // RD_ENABLED
 
 #ifndef PHYSICS_2D_DISABLED
@@ -9737,6 +9741,12 @@ EditorNode::EditorNode() {
 	Ref<ShaderBakerExportPluginPlatformMetal> shader_baker_export_plugin_platform_metal;
 	shader_baker_export_plugin_platform_metal.instantiate();
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_metal);
+#endif
+
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+	Ref<ShaderBakerExportPluginPlatformAGC> shader_baker_export_plugin_platform_agc;
+	shader_baker_export_plugin_platform_agc.instantiate();
+	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_agc);
 #endif
 
 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);

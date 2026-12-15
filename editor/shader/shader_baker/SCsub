@@ -11,3 +11,10 @@ if env["d3d12"]:
 
 if env["metal"]:
     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_metal.cpp")
+
+if env["agc_shader_container"]:
+    env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_agc.cpp")
+    if not env["agc"]:
+        # The container alone, of a driver that is not built for this platform:
+        # it is all an editor needs of it to bake shaders.
+        env.add_source_files(env.editor_sources, "#drivers/agc/rendering_shader_container_agc.cpp")

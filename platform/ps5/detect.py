@@ -36,12 +36,13 @@ def get_flags():
     return {
         "arch": "x86_64",
         "target": "template_debug",
-        "supported": ["library"],
+        "supported": ["library", "agc"],
         "library_type": "static_library",
         "opengl3": False,
         "vulkan": False,
         "d3d12": False,
         "metal": False,
+        "agc": True,
         "use_volk": False,
         # (no program writes code for itself to run on a console.)
         "builtin_pcre2_with_jit": False,
@@ -83,3 +84,10 @@ def configure(env: "SConsEnvironment"):
     env.Append(CPPPATH=["#platform/ps5", "#platform/ps5/shim"])
     env.Append(CCFLAGS=["-include", "platform/ps5/posix_ps5.h"])
     env.Append(CPPDEFINES=["PS5_ENABLED", "UNIX_ENABLED", "_GNU_SOURCE", ("_FILE_OFFSET_BITS", 64)])
+    if env["ps5_emulator"]:
+        env.Append(CPPDEFINES=["PS5_EMULATOR_ENABLED"])
+
+    # The console's own graphics library, for the renderers that draw with a
+    # RenderingDevice (SConstruct defines RD_ENABLED with them).
+    if env["agc"]:
+        env.Append(CPPDEFINES=["AGC_ENABLED"])

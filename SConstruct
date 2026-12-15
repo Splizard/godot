@@ -207,6 +207,14 @@ opts.Add(BoolVariable("vulkan", "Enable the Vulkan rendering driver", True))
 opts.Add(BoolVariable("opengl3", "Enable the OpenGL/GLES3 rendering driver", True))
 opts.Add(BoolVariable("d3d12", "Enable the Direct3D 12 rendering driver on supported platforms", False))
 opts.Add(BoolVariable("metal", "Enable the Metal rendering driver on supported platforms (Apple arm64 only)", False))
+opts.Add(BoolVariable("agc", "Enable the AGC rendering driver on supported platforms (PlayStation 5 only)", False))
+opts.Add(
+    BoolVariable(
+        "agc_shader_container",
+        "Build the AGC shader container and its shader baker platform into the editor (on any host)",
+        True,
+    )
+)
 opts.Add(BoolVariable("use_volk", "Use the volk library to load the Vulkan loader dynamically", True))
 opts.Add(BoolVariable("accesskit", "Enable the AccessKit driver for screen reader support", True))
 opts.Add(BoolVariable("angle", "Enable the ANGLE rendering driver for OpenGL ES 3.0 on supported platforms", True))
@@ -737,6 +745,15 @@ if not env["rendering_device"] or not (env["forward_mobile_renderer"] or env["fo
     env["d3d12"] = False
     env["metal"] = False
     env["vulkan"] = False
+    env["agc"] = False
+    env["agc_shader_container"] = False
+
+# The container of the AGC driver's shaders needs nothing of the console's
+# system, so an editor on any host has it, to bake the shaders of a project
+# that is exported for the console.
+env["agc_shader_container"] = env["agc_shader_container"] and env.editor_build
+if env["agc_shader_container"]:
+    env.Append(CPPDEFINES=["AGC_SHADER_CONTAINER_ENABLED"])
 
 # Must happen after the flags' definition, as configure is when most flags
 # are actually handled to change compile options, etc.
