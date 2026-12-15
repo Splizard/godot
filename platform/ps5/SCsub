@@ -1,0 +1,24 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+
+from platform_methods import combine_libs_unix
+
+common_ps5 = [
+    "audio_driver_ps5.cpp",
+    "display_server_ps5.cpp",
+    "os_ps5.cpp",
+    "sce.c",
+    "posix_ps5.c",
+    "libgodot_ps5.cpp",
+]
+
+if env["ps5_emulator"]:
+    common_ps5.append("emulator_ps5.c")
+
+# The engine is a library here (core/extension/libgodot.h): the toolchain's
+# own tools link a program with it and make the file that the console loads.
+ps5_lib = env.add_library("ps5", common_ps5)
+static_libs = [lib for lib in env["LIBS"] if not isinstance(lib, str)]
+prog = env.CommandNoCache("#bin/libgodot" + env["LIBSUFFIX"], [ps5_lib] + static_libs, env.Run(combine_libs_unix))

@@ -173,6 +173,12 @@ void ShaderGLES3::_build_variant_code(StringBuilder &builder, uint32_t p_variant
 		builder.append("#version 300 es\n");
 	}
 
+#ifdef SWITCH_ENABLED
+	// nouveau compiles the division of integers to a call of a function of
+	// its own, which the Switch's emulators draw nothing for.
+	builder.append("#define NO_INTEGER_DIVISION\n");
+#endif
+
 	if (GLES3::Config::get_singleton()->polyfill_half2float) {
 		builder.append("#define USE_HALF2FLOAT\n");
 	}

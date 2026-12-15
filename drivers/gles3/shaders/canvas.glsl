@@ -128,6 +128,15 @@ out vec2 pixel_size_interp;
 
 #GLOBALS
 
+// The vertex of a primitive or a rectangle: every draw is of one primitive
+// or rectangle's vertices, instanced, so the remainder changes nothing, and
+// a driver that compiles the division of integers to a call can do without it.
+#ifdef NO_INTEGER_DIVISION
+#define VERTEX_ID_OF(m_vertices) gl_VertexID
+#else
+#define VERTEX_ID_OF(m_vertices) (gl_VertexID % m_vertices)
+#endif
+
 void main() {
 	varying_A = vec4(read_draw_data_world_x, read_draw_data_world_y);
 	varying_B = read_draw_data_color_texture_pixel_size;
@@ -159,12 +168,12 @@ void main() {
 	vec2 uv;
 	vec4 color;
 
-	if (gl_VertexID % 3 == 0) {
+	if (VERTEX_ID_OF(3) == 0) {
 		vertex = read_draw_data_point_a;
 		uv = read_draw_data_uv_a;
 		color.xy = unpackHalf2x16(read_draw_data_color_a_rg);
 		color.zw = unpackHalf2x16(read_draw_data_color_a_ba);
-	} else if (gl_VertexID % 3 == 1) {
+	} else if (VERTEX_ID_OF(3) == 1) {
 		vertex = read_draw_data_point_b;
 		uv = read_draw_data_uv_b;
 		color.xy = unpackHalf2x16(read_draw_data_color_b_rg);
@@ -206,7 +215,7 @@ void main() {
 	// Y  | 0.0 | 1.0 | 1.0 | 0.0 | 0.0 | 1.0 |
 	//-----------------------------------------
 	// no crash or freeze on all Adreno 3xx	with 'if / else if' and slightly faster!
-	int vertex_id = gl_VertexID % 6;
+	int vertex_id = VERTEX_ID_OF(6);
 	vec2 vertex_base;
 	if (vertex_id == 0) {
 		vertex_base = vec2(0.0, 0.0);
