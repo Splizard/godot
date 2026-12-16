@@ -343,6 +343,16 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		LocalVector<CommandBufferInfo *> buffers;
 	};
 
+	// A piece of memory that the GPU is to copy to or fill, when it gets to
+	// the command.
+	struct MemoryWrite {
+		uint64_t destination = 0;
+		// Where it is copied from, or (p_fill) the word it is filled with.
+		uint64_t source = 0;
+		uint64_t bytes = 0;
+		bool fill = false;
+	};
+
 	struct CommandBufferInfo {
 		static constexpr uint32_t MAX_VERTEX_BUFFERS = 32;
 		static constexpr uint32_t MAX_PUSH_CONSTANT_WORDS = 64;
@@ -352,6 +362,9 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		CommandPoolInfo *pool = nullptr;
 		PM4Stream stream;
 		Transient transient;
+		// (where there is no GPU, the copies and fills of the stream: see
+		// command_queue_execute_and_present.)
+		LocalVector<MemoryWrite> writes;
 
 		// What is bound, which a draw gives the GPU what has changed of (the
 		// registers a stage looks in are its own, so another pipeline has all of
@@ -449,15 +462,6 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 	// buffer's earlier commands left it to do (CommandBufferInfo::sync).
 	void _write_sync(CommandBufferInfo *p_command_buffer);
 
-	// A piece of memory that the GPU is to copy to or fill, when it gets to
-	// the command.
-	struct MemoryWrite {
-		uint64_t destination = 0;
-		// Where it is copied from, or (p_fill) the word it is filled with.
-		uint64_t source = 0;
-		uint64_t bytes = 0;
-		bool fill = false;
-	};
 	// Writes the commands that do p_writes, in their order, after what the
 	// GPU had yet to do and before anything that follows.
 	void _write_memory(CommandBufferInfo *p_command_buffer, const LocalVector<MemoryWrite> &p_writes);

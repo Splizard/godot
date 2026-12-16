@@ -1602,6 +1602,23 @@ Error RenderingDeviceDriverAGC::command_queue_execute_and_present(CommandQueueID
 	}
 
 #ifdef AGC_NO_GPU
+	// Nothing is drawn or computed, but what is copied is: an editor that
+	// exports a project has the meshes and the images of its scenes from the
+	// renderer, as it writes them, which are to be what was uploaded.
+	for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
+		CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffers[i].id;
+		for (const MemoryWrite &write : command_buffer->writes) {
+			if (write.fill) {
+				uint32_t word = (uint32_t)write.source;
+				for (uint64_t at = 0; at + 4 <= write.bytes; at += 4) {
+					memcpy((uint8_t *)(uintptr_t)write.destination + at, &word, 4);
+				}
+			} else {
+				memmove((void *)(uintptr_t)write.destination, (const void *)(uintptr_t)write.source, write.bytes);
+			}
+		}
+		command_buffer->writes.clear();
+	}
 	// (all that was submitted is as good as done.)
 	labels[LABEL_SUBMITTED] = submissions;
 #endif
@@ -1665,6 +1682,7 @@ void RenderingDeviceDriverAGC::_command_buffer_reset(CommandBufferInfo *p_comman
 		p_command_buffer->submitted = false;
 	}
 	p_command_buffer->stream.clear();
+	p_command_buffer->writes.clear();
 	p_command_buffer->render_pass = nullptr;
 	p_command_buffer->framebuffer = nullptr;
 	p_command_buffer->subpass = 0;
@@ -2311,6 +2329,11 @@ void RenderingDeviceDriverAGC::_write_memory(CommandBufferInfo *p_command_buffer
 	if (p_writes.is_empty()) {
 		return;
 	}
+#ifdef AGC_NO_GPU
+	for (const MemoryWrite &write : p_writes) {
+		p_command_buffer->writes.push_back(write);
+	}
+#endif
 	// (a copy reads and writes through the cache behind the shaders', so what
 	// was drawn and computed is to be there, and no further.)
 	_write_sync(p_command_buffer);
