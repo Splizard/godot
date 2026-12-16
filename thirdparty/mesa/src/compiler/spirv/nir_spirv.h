@@ -158,6 +158,11 @@ struct spirv_to_nir_options {
     */
    bool runtime_spec_constants;
    uint32_t runtime_spec_constant_set;
+
+   /* (local) As above, but the code has each constant as a nir_load_reloc_const_intel of its id, whose value is put in
+    * the code that is made of it.
+    */
+   bool patched_spec_constants;
 };
 
 enum spirv_verify_result {

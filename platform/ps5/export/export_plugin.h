@@ -35,11 +35,11 @@
 class EditorExportPlatformPS5 : public EditorExportPlatformConsole {
 	GDCLASS(EditorExportPlatformPS5, EditorExportPlatformConsole);
 
-	// Whether the editor can compile the project's shaders for the console's
-	// GPU as it exports, and if not why.
-	bool _can_bake_shaders(const Ref<EditorExportPreset> &p_preset, String &r_error) const;
-	// The same for an export that is starting, which fails if not.
-	Error _check_shaders(const Ref<EditorExportPreset> &p_preset);
+protected:
+	virtual String _get_baked_driver() const override { return "agc"; }
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+	virtual bool _has_shader_compiler() const override { return true; }
+#endif
 
 public:
 	virtual String get_name() const override { return "PlayStation 5"; }
@@ -47,9 +47,4 @@ public:
 
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 	virtual void get_export_options(List<ExportOption> *r_options) const override;
-
-	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug = false) const override;
-
-	virtual Error export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
-	virtual Error export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
 };

@@ -39,6 +39,20 @@
 class EditorExportPlatformConsole : public EditorExportPlatform {
 	GDCLASS(EditorExportPlatformConsole, EditorExportPlatform);
 
+	// Whether the editor can compile the project's shaders for the console's
+	// GPU as it exports, and if not why.
+	bool _can_bake_shaders(const Ref<EditorExportPreset> &p_preset, String &r_error) const;
+	// The same for an export that is starting, which fails if not.
+	Error _check_shaders(const Ref<EditorExportPreset> &p_preset);
+
+protected:
+	// The rendering driver whose shaders are always in a pack for the console
+	// (one that is not there is compiled as the program runs, which is seen),
+	// or nothing if the program compiles them all.
+	virtual String _get_baked_driver() const { return String(); }
+	// Whether the editor was built with the compiler of them.
+	virtual bool _has_shader_compiler() const { return false; }
+
 public:
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 	virtual void get_export_options(List<ExportOption> *r_options) const override;
@@ -50,6 +64,8 @@ public:
 	virtual bool has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const override;
 
 	virtual List<String> get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const override;
+	virtual Error export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
+	virtual Error export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
 	virtual Error export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0, bool p_notify = true) override;
 
 	virtual void resolve_platform_feature_priorities(const Ref<EditorExportPreset> &p_preset, HashSet<String> &p_features) override {}

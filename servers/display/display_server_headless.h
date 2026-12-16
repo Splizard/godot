@@ -49,6 +49,9 @@ private:
 #ifdef AGC_SHADER_CONTAINER_ENABLED
 		drivers.push_back("agc");
 #endif
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+		drivers.push_back("d3d12");
+#endif
 		return drivers;
 	}
 
@@ -71,7 +74,7 @@ protected:
 public:
 #ifdef AGC_SHADER_CONTAINER_ENABLED
 	// Makes the context of the PlayStation 5's driver without its GPU (the drivers are not the servers' to include).
-	inline static RenderingContextDriver *(*create_agc_context_func)() = nullptr;
+	inline static RenderingContextDriver *(*create_agc_context_func)(bool p_for_xbox) = nullptr;
 #endif
 
 	bool has_feature(DisplayServerEnums::Feature p_feature) const override { return false; }

@@ -36,6 +36,10 @@
 #include "core/os/memory.h"
 #include "core/string/print_string.h"
 
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+#include "drivers/d3d12/rendering_shader_container_d3d12.h"
+#endif
+
 // (how wide a row of a texture is in memory: a multiple of this many bytes.)
 static const uint32_t PITCH_BYTES = 256;
 
@@ -4349,6 +4353,11 @@ uint64_t RenderingDeviceDriverAGC::api_trait_get(ApiTrait p_trait) {
 }
 
 bool RenderingDeviceDriverAGC::has_feature(Features p_feature) {
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+	if (context_driver->bakes_for_xbox) {
+		return RenderingShaderContainerFormatD3D12::xbox_has_feature(p_feature);
+	}
+#endif
 	switch (p_feature) {
 		case SUPPORTS_HALF_FLOAT:
 #ifdef PS5_EMULATOR_ENABLED

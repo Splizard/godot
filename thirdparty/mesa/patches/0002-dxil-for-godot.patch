@@ -1,0 +1,323 @@
+--- a/src/compiler/spirv/nir_spirv.h
++++ b/src/compiler/spirv/nir_spirv.h
+@@ -158,6 +158,11 @@
+     */
+    bool runtime_spec_constants;
+    uint32_t runtime_spec_constant_set;
++
++   /* (local) As above, but the code has each constant as a nir_load_reloc_const_intel of its id, whose value is put in
++    * the code that is made of it.
++    */
++   bool patched_spec_constants;
+ };
+ 
+ enum spirv_verify_result {
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -547,6 +547,12 @@
+    vtn_foreach_decoration(b, val, spec_id_decoration_cb, &id);
+    vtn_assert(id >= 0);
+ 
++   if (b->options->patched_spec_constants) {
++      nir_def *patched = nir_load_reloc_const_intel(&b->nb, .param_idx = id);
++      ssa->def = glsl_type_is_boolean(type) ? nir_ine_imm(&b->nb, patched, 0) : patched;
++      return ssa;
++   }
++
+    nir_address_format format = b->options->ubo_addr_format;
+    unsigned components = nir_address_format_num_components(format);
+    unsigned bits = nir_address_format_bit_size(format);
+@@ -2972,7 +2978,7 @@
+    }
+ 
+    /* (local) Which constants the code reads when it runs. */
+-   if (b->options->runtime_spec_constants) {
++   if (b->options->runtime_spec_constants || b->options->patched_spec_constants) {
+       bool runtime = false;
+       switch (opcode) {
+       case SpvOpSpecConstantTrue:
+--- a/src/microsoft/compiler/dxil_container.c
++++ b/src/microsoft/compiler/dxil_container.c
+@@ -344,6 +344,7 @@
+    uint32_t dxil_version = 1 << 8; // I have no idea...
+    uint32_t bitcode_offset = 16;
+    uint32_t bitcode_size = m->buf.blob.size;
++   c->bitcode_offset = c->parts.size + 2 * sizeof(uint32_t) + 6 * sizeof(uint32_t);
+ 
+    return add_part_header(c, DXIL_DXIL, size) &&
+           blob_write_bytes(&c->parts, &version, sizeof(version)) &&
+--- a/src/microsoft/compiler/dxil_container.h
++++ b/src/microsoft/compiler/dxil_container.h
+@@ -37,6 +37,7 @@
+    struct blob parts;
+    unsigned part_offsets[DXIL_MAX_PARTS];
+    unsigned num_parts;
++   size_t bitcode_offset; /* (local) In the parts. */
+ };
+ 
+ enum dxil_resource_type {
+--- a/src/microsoft/compiler/dxil_module.c
++++ b/src/microsoft/compiler/dxil_module.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "dxil_module.h"
++#include "drivers/d3d12/d3d12_godot_nir_bridge.h"
+ #include "dxil_internal.h"
+ 
+ #include "util/macros.h"
+@@ -2671,6 +2672,13 @@
+ 
+       switch (curr_type->type) {
+       case TYPE_INTEGER:
++         /* (local) A specialization constant: its value is after the id of the abbreviation. */
++         if (m->godot_nir_callbacks && curr_type->int_bits == 32 &&
++             ((uint64_t)c->int_value & GODOT_NIR_SC_SENTINEL_MAGIC_MASK) == GODOT_NIR_SC_SENTINEL_MAGIC) {
++            uint64_t offset = (uint64_t)m->buf.blob.size * 8 + m->buf.buf_bits + m->buf.abbrev_width;
++            m->godot_nir_callbacks->report_sc_bit_offset_fn(c->int_value & GODOT_NIR_SC_SENTINEL_ID_MASK, offset,
++                                                            m->godot_nir_callbacks->data);
++         }
+          if (!emit_int_value(m, c->int_value))
+             return false;
+          break;
+--- a/src/microsoft/compiler/dxil_module.h
++++ b/src/microsoft/compiler/dxil_module.h
+@@ -50,7 +50,6 @@
+    DXIL_COMPUTE_SHADER = 5,
+ };
+ 
+-extern int debug_dxil;
+ 
+ enum dxil_debug_flags {
+    DXIL_DEBUG_VERBOSE    = 1 << 0,
+@@ -194,6 +193,8 @@
+ 
+    struct dxil_buffer buf;
+ 
++   const struct GodotNirCallbacks *godot_nir_callbacks; /* (local) */
++
+    /* The number of entries in the arrays below */
+    unsigned num_sig_inputs;
+    unsigned num_sig_outputs;
+--- a/src/microsoft/compiler/nir_to_dxil.c
++++ b/src/microsoft/compiler/nir_to_dxil.c
+@@ -24,7 +24,6 @@
+ #include "nir_to_dxil.h"
+ 
+ #include "dxil_container.h"
+-#include "dxil_dump.h"
+ #include "dxil_enums.h"
+ #include "dxil_function.h"
+ #include "dxil_module.h"
+@@ -38,36 +37,23 @@
+ #include "util/u_dynarray.h"
+ #include "util/u_math.h"
+ 
+-#include "git_sha1.h"
+ 
+ #include "vulkan/vulkan_core.h"
+ 
+ #include <stdint.h>
+ 
+-int debug_dxil = 0;
+-
+-static const struct debug_named_value
+-dxil_debug_options[] = {
+-   { "verbose", DXIL_DEBUG_VERBOSE, NULL },
+-   { "dump_blob",  DXIL_DEBUG_DUMP_BLOB , "Write shader blobs" },
+-   { "trace",  DXIL_DEBUG_TRACE , "Trace instruction conversion" },
+-   { "dump_module", DXIL_DEBUG_DUMP_MODULE, "dump module tree to stderr"},
+-   DEBUG_NAMED_VALUE_END
+-};
+-
+-DEBUG_GET_ONCE_FLAGS_OPTION(debug_dxil, "DXIL_DEBUG", dxil_debug_options, 0)
++/* (local) Nothing is read of the environment. */
++enum { debug_dxil = 0 };
+ 
+ static void
+ log_nir_instr_unsupported(const struct dxil_logger *logger,
+                           const char *message_prefix, const nir_instr *instr)
+ {
+-   char *msg = NULL;
+-   char *instr_str = nir_instr_as_str(instr, NULL);
+-   asprintf(&msg, "%s: %s\n", message_prefix, instr_str);
+-   ralloc_free(instr_str);
+-   assert(msg);
++   char msg[256];
++   const char *name = instr->type == nir_instr_type_alu ? nir_op_infos[nir_instr_as_alu(instr)->op].name :
++      instr->type == nir_instr_type_intrinsic ? nir_intrinsic_infos[nir_instr_as_intrinsic(instr)->intrinsic].name : "";
++   snprintf(msg, sizeof(msg), "%s: %s (a nir_instr of type %d)\n", message_prefix, name, (int)instr->type);
+    logger->log(logger->priv, msg);
+-   free(msg);
+ }
+ 
+ static void
+@@ -192,7 +178,7 @@
+ static bool
+ emit_llvm_ident(struct dxil_module *m)
+ {
+-   const struct dxil_mdnode *compiler = dxil_get_metadata_string(m, "Mesa version " PACKAGE_VERSION MESA_GIT_SHA1);
++   const struct dxil_mdnode *compiler = dxil_get_metadata_string(m, "Mesa");
+    if (!compiler)
+       return false;
+ 
+@@ -1226,6 +1212,11 @@
+       /* No flags supported yet */
+       resource_v1->resource_flags = 0;
+    }
++
++   if (ctx->opts->godot_nir_callbacks) {
++      ctx->opts->godot_nir_callbacks->report_resource(layout->binding, layout->space, type,
++                                                      ctx->opts->godot_nir_callbacks->data);
++   }
+ }
+ 
+ static const struct dxil_value *
+@@ -4897,6 +4888,15 @@
+ 
+    case nir_intrinsic_vulkan_resource_index:
+       return emit_vulkan_resource_index(ctx, intr);
++   case nir_intrinsic_load_reloc_const_intel: {
++      /* (local) A specialization constant: a number that nothing else is, for its place in the code to be known. */
++      const struct dxil_value *value = dxil_module_get_int32_const(
++         &ctx->mod, GODOT_NIR_SC_SENTINEL_MAGIC | nir_intrinsic_param_idx(intr));
++      if (!value)
++         return false;
++      store_def(ctx, &intr->def, 0, value);
++      return true;
++   }
+    case nir_intrinsic_load_vulkan_descriptor:
+       return emit_load_vulkan_descriptor(ctx, intr);
+ 
+@@ -6558,7 +6558,6 @@
+ {
+    assert(opts);
+    bool retval = true;
+-   debug_dxil = (int)debug_get_option_debug_dxil();
+    blob_init(blob);
+ 
+    if (opts->shader_model_max < dxil_min_shader_model) {
+@@ -6611,6 +6610,7 @@
+    util_dynarray_init(&ctx->sampler_metadata_nodes, ctx->ralloc_ctx);
+    util_dynarray_init(&ctx->resources, ctx->ralloc_ctx);
+    dxil_module_init(&ctx->mod, ctx->ralloc_ctx);
++   ctx->mod.godot_nir_callbacks = opts->godot_nir_callbacks;
+    ctx->mod.shader_kind = get_dxil_shader_kind(s);
+    ctx->mod.major_version = 6;
+    /* Use the highest shader model that's supported and can be validated */
+@@ -6710,15 +6710,6 @@
+       goto out;
+    }
+ 
+-   if (debug_dxil & DXIL_DEBUG_DUMP_MODULE) {
+-      struct dxil_dumper *dumper = dxil_dump_create();
+-      dxil_dump_module(dumper, &ctx->mod);
+-      fprintf(stderr, "\n");
+-      dxil_dump_buf_to_file(dumper, stderr);
+-      fprintf(stderr, "\n\n");
+-      dxil_dump_free(dumper);
+-   }
+-
+    struct dxil_container container;
+    dxil_container_init(&container);
+    /* Native low precision disables min-precision */
+@@ -6784,20 +6775,12 @@
+       retval = false;
+       goto out;
+    }
+-   dxil_container_finish(&container);
+-
+-   if (debug_dxil & DXIL_DEBUG_DUMP_BLOB) {
+-      static int shader_id = 0;
+-      char buffer[64];
+-      snprintf(buffer, sizeof(buffer), "shader_%s_%d.blob",
+-               get_shader_kind_str(ctx->mod.shader_kind), shader_id++);
+-      debug_printf("Try to write blob to %s\n", buffer);
+-      FILE *f = fopen(buffer, "wb");
+-      if (f) {
+-         fwrite(blob->data, 1, blob->size, f);
+-         fclose(f);
+-      }
++   if (opts->godot_nir_callbacks) {
++      size_t parts_offset = blob->size - container.parts.size;
++      opts->godot_nir_callbacks->report_bitcode_bit_offset_fn((parts_offset + container.bitcode_offset) * 8,
++                                                              opts->godot_nir_callbacks->data);
+    }
++   dxil_container_finish(&container);
+ 
+ out:
+    dxil_module_release(&ctx->mod);
+--- a/src/microsoft/compiler/nir_to_dxil.h
++++ b/src/microsoft/compiler/nir_to_dxil.h
+@@ -28,6 +28,7 @@
+ 
+ #include "nir.h"
+ #include "dxil_versions.h"
++#include "drivers/d3d12/d3d12_godot_nir_bridge.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -87,6 +88,8 @@
+    enum dxil_environment environment;
+    enum dxil_shader_model shader_model_max;
+    enum dxil_validator_version validator_version_max;
++   /* (local) Told of the resources that the code binds, and of where in it the specialization constants are. */
++   const GodotNirCallbacks *godot_nir_callbacks;
+ };
+ 
+ typedef void (*dxil_msg_callback)(void *priv, const char *msg);
+--- a/src/microsoft/spirv_to_dxil/dxil_spirv_nir.c
++++ b/src/microsoft/spirv_to_dxil/dxil_spirv_nir.c
+@@ -31,7 +31,7 @@
+ #include "util/blob.h"
+ #include "dxil_spirv_nir.h"
+ 
+-#include "git_sha1.h"
++#include "drivers/d3d12/d3d12_godot_nir_bridge.h"
+ #include "vulkan/vulkan.h"
+ 
+ static const struct spirv_capabilities
+@@ -94,6 +94,8 @@
+ 
+    .mediump_16bit_alu = true,
+    .mediump_16bit_derivatives = true,
++
++   .patched_spec_constants = true,
+ };
+ 
+ const struct spirv_to_nir_options*
+@@ -109,9 +111,34 @@
+  * them vk agnosting (right, the only vk specific thing is the vk_device
+  * object that's used for the debug callback passed to spirv_to_nir()).
+  */
++/* (local) The set of a binding is part of its register, and not a space of registers, for a table of a set's to be
++ * one range of registers for each binding.
++ */
++static int
++register_of_binding(unsigned set, unsigned binding)
++{
++   return set * GODOT_NIR_DESCRIPTOR_SET_MULTIPLIER + binding * GODOT_NIR_BINDING_MULTIPLIER;
++}
++
++static bool
++set_register(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_vulkan_resource_index)
++      return false;
++   nir_intrinsic_set_binding(intr, register_of_binding(nir_intrinsic_desc_set(intr), nir_intrinsic_binding(intr)));
++   nir_intrinsic_set_desc_set(intr, 0);
++   return true;
++}
++
+ void
+ dxil_spirv_nir_prep(nir_shader *nir)
+ {
++   nir_foreach_variable_with_modes(var, nir, nir_var_uniform | nir_var_image | nir_var_mem_ubo | nir_var_mem_ssbo) {
++      var->data.binding = register_of_binding(var->data.descriptor_set, var->data.binding);
++      var->data.descriptor_set = 0;
++   }
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass, set_register, nir_metadata_all, NULL);
++
+    /* We have to lower away local constant initializers right before we
+    * inline functions.  That way they get properly initialized at the top
+    * of the function and not at the top of its caller.

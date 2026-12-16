@@ -32,13 +32,17 @@
 
 #include "drivers/d3d12/rendering_shader_container_d3d12.h"
 
+#ifndef D3D12_SHADER_CONTAINER_ENABLED
 #include <windows.h>
+#endif
 
 RenderingShaderContainerFormat *ShaderBakerExportPluginPlatformD3D12::create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
+#ifndef D3D12_SHADER_CONTAINER_ENABLED
 	if (lib_d3d12 == nullptr) {
 		lib_d3d12 = LoadLibraryW(L"D3D12.dll");
 		ERR_FAIL_NULL_V_MSG(lib_d3d12, nullptr, "Unable to load D3D12.dll.");
 	}
+#endif
 
 	// Shader Model 6.2 is required to export shaders that have FP16 variants.
 	RenderingShaderContainerFormatD3D12 *shader_container_format_d3d12 = memnew(RenderingShaderContainerFormatD3D12);
@@ -51,7 +55,9 @@ bool ShaderBakerExportPluginPlatformD3D12::matches_driver(const String &p_driver
 }
 
 ShaderBakerExportPluginPlatformD3D12::~ShaderBakerExportPluginPlatformD3D12() {
+#ifndef D3D12_SHADER_CONTAINER_ENABLED
 	if (lib_d3d12 != nullptr) {
 		FreeLibrary((HMODULE)(lib_d3d12));
 	}
+#endif
 }

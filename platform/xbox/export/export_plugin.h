@@ -35,6 +35,12 @@
 class EditorExportPlatformXbox : public EditorExportPlatformConsole {
 	GDCLASS(EditorExportPlatformXbox, EditorExportPlatformConsole);
 
+protected:
+	virtual String _get_baked_driver() const override { return "d3d12"; }
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+	virtual bool _has_shader_compiler() const override { return true; }
+#endif
+
 public:
 	virtual String get_name() const override { return "Xbox Series X"; }
 	virtual String get_os_name() const override { return "Xbox"; }

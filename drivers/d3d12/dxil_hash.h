@@ -30,6 +30,13 @@
 
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cstdint>
+typedef uint8_t BYTE;
+typedef uint8_t UINT8;
+typedef uint32_t UINT;
+#endif
 
 void compute_dxil_hash(const BYTE *pData, UINT byteCount, BYTE *pOutHash);

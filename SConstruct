@@ -215,6 +215,13 @@ opts.Add(
         True,
     )
 )
+opts.Add(
+    BoolVariable(
+        "d3d12_shader_container",
+        "Build the Direct3D 12 shader container and its shader baker platform into the editor (on any host)",
+        True,
+    )
+)
 opts.Add(BoolVariable("use_volk", "Use the volk library to load the Vulkan loader dynamically", True))
 opts.Add(BoolVariable("accesskit", "Enable the AccessKit driver for screen reader support", True))
 opts.Add(BoolVariable("angle", "Enable the ANGLE rendering driver for OpenGL ES 3.0 on supported platforms", True))
@@ -747,6 +754,7 @@ if not env["rendering_device"] or not (env["forward_mobile_renderer"] or env["fo
     env["vulkan"] = False
     env["agc"] = False
     env["agc_shader_container"] = False
+    env["d3d12_shader_container"] = False
 
 # Must happen after the flags' definition, as configure is when most flags
 # are actually handled to change compile options, etc.
@@ -759,6 +767,19 @@ detect.configure(env)
 env["agc_shader_container"] = env["agc_shader_container"] and env.editor_build and not env.msvc
 if env["agc_shader_container"]:
     env.Append(CPPDEFINES=["AGC_SHADER_CONTAINER_ENABLED"])
+
+# The same of the Direct3D 12 driver's, for a project that is exported for the
+# Xbox: the engine for that has it too, to compile what a project makes as it
+# runs. (An editor for Windows that is built with the driver has a container
+# with the driver, whose compiler is a library built apart: see mesa_libs.)
+xbox = env.get("xbox", False)
+env["d3d12_shader_container"] = (
+    env["d3d12_shader_container"]
+    and not env.msvc
+    and (xbox and env["d3d12"] or env.editor_build and env["agc_shader_container"] and not env["d3d12"])
+)
+if env["d3d12_shader_container"]:
+    env.Append(CPPDEFINES=["D3D12_SHADER_CONTAINER_ENABLED"])
 
 platform_string = env["platform"]
 if env.get("simulator"):

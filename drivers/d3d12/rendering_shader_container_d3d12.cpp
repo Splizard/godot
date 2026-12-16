@@ -33,10 +33,19 @@
 #include "core/templates/sort_array.h"
 #include "drivers/d3d12/dxil_hash.h"
 
+#ifdef D3D12_BUILTIN_COMPILER
+// The compiler is the engine's own Mesa, and nothing here needs Windows: an
+// editor on any system bakes shaders with it (see drivers/d3d12/README.md).
+#include "drivers/d3d12/root_signature_d3d12.h"
+using namespace RootSignatureD3D12; // NOLINT(google-build-using-namespace)
+
+#define D3D_SHADER_MODEL(m_model) (m_model)
+#else
 #include <drivers/d3d12/godot_d3d12ma.h>
 #include <drivers/d3d12/godot_d3dx12.h>
-#include <drivers/d3d12/godot_nir.h>
 #include <wrl/client.h>
+#endif
+#include <drivers/d3d12/godot_nir.h>
 #include <zlib.h>
 
 extern "C" {
@@ -44,6 +53,7 @@ void dxil_reassign_driver_locations(nir_shader *s, nir_variable_mode modes,
 		uint64_t other_stage_mask, const BITSET_WORD *other_stage_frac_mask);
 }
 
+#ifndef D3D12_BUILTIN_COMPILER
 // SPIR-V to DXIL does way too many allocations, which causes worker threads
 // to bottleneck each other due to sharing the same global process heap.
 // This can be solved by making each thread allocate from its own heap.
@@ -134,6 +144,7 @@ void godot_nir_free(void *p_block) {
 }
 
 #endif
+#endif // D3D12_BUILTIN_COMPILER
 
 static D3D12_SHADER_VISIBILITY stages_to_d3d12_visibility(uint32_t p_stages_mask) {
 	switch (p_stages_mask) {
@@ -441,11 +452,13 @@ struct GodotNirCallbackUserData {
 	RenderingDeviceCommons::ShaderStage stage;
 };
 
-static dxil_shader_model shader_model_d3d_to_dxil(D3D_SHADER_MODEL p_d3d_shader_model) {
+static dxil_shader_model shader_model_d3d_to_dxil(uint32_t p_d3d_shader_model) {
 	static_assert(SHADER_MODEL_6_0 == 0x60000);
 	static_assert(SHADER_MODEL_6_3 == 0x60003);
+#ifndef D3D12_BUILTIN_COMPILER
 	static_assert(D3D_SHADER_MODEL_6_0 == 0x60);
 	static_assert(D3D_SHADER_MODEL_6_3 == 0x63);
+#endif
 	return (dxil_shader_model)((p_d3d_shader_model >> 4) * 0x10000 + (p_d3d_shader_model & 0xf));
 }
 
@@ -738,7 +751,6 @@ bool RenderingShaderContainerD3D12::_generate_root_signature(BitField<RenderingD
 		root_params.push_back(root_table);
 	}
 
-	CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC root_sig_desc = {};
 	D3D12_ROOT_SIGNATURE_FLAGS root_sig_flags =
 			D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS |
 			D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS |
@@ -760,6 +772,12 @@ bool RenderingShaderContainerD3D12::_generate_root_signature(BitField<RenderingD
 		root_sig_flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
 	}
 
+#ifdef D3D12_BUILTIN_COMPILER
+	root_signature_bytes = RootSignatureD3D12::serialize(root_params.ptr(), root_params.size(), root_sig_flags);
+	root_signature_crc = crc32(crc32(0, nullptr, 0), (const Bytef *)root_signature_bytes.ptr(), root_signature_bytes.size());
+	return true;
+#else
+	CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC root_sig_desc = {};
 	root_sig_desc.Init_1_1(root_params.size(), root_params.ptr(), 0, nullptr, root_sig_flags);
 
 	// Create and store the root signature and its CRC32.
@@ -789,6 +807,7 @@ bool RenderingShaderContainerD3D12::_generate_root_signature(BitField<RenderingD
 
 		ERR_FAIL_V_MSG(false, error_string);
 	}
+#endif
 }
 
 void RenderingShaderContainerD3D12::_nir_report_resource(uint32_t p_register, uint32_t p_space, uint32_t p_dxil_type, void *p_data) {
@@ -1021,6 +1040,19 @@ RenderingDeviceCommons::ShaderSpirvVersion RenderingShaderContainerFormatD3D12::
 	// - We want to play it safe with NIR-DXIL.
 	return SHADER_SPIRV_VERSION_1_5;
 }
+
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+bool RenderingShaderContainerFormatD3D12::xbox_has_feature(Features p_feature) {
+	switch (p_feature) {
+		case SUPPORTS_HALF_FLOAT:
+		case SUPPORTS_FRAGMENT_SHADER_WITH_ONLY_SIDE_EFFECTS:
+		case SUPPORTS_IMAGE_ATOMIC_32_BIT:
+			return true;
+		default:
+			return false;
+	}
+}
+#endif
 
 RenderingShaderContainerFormatD3D12::RenderingShaderContainerFormatD3D12() {
 	glsl_type_singleton_init_or_ref();

@@ -3402,6 +3402,11 @@
 			Only one option is supported:
 			- [code]metal[/code] (default), Metal from native drivers.
 		</member>
+		<member name="rendering/rendering_device/driver.xbox" type="String" setter="" getter="" default="&quot;d3d12&quot;">
+			Xbox Series X and Series S override for [member rendering/rendering_device/driver].
+			Only one option is supported:
+			- [code]d3d12[/code] (default), the console's own Direct3D 12.
+		</member>
 		<member name="rendering/rendering_device/driver.windows" type="String" setter="" getter="" default="&quot;vulkan&quot;">
 			Windows override for [member rendering/rendering_device/driver].
 			Two options are supported:

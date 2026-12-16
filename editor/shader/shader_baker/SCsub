@@ -6,7 +6,7 @@ Import("env")
 if env["vulkan"]:
     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_vulkan.cpp")
 
-if env["d3d12"]:
+if env["d3d12"] or env["d3d12_shader_container"]:
     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_d3d12.cpp")
 
 if env["metal"]:

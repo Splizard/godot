@@ -2394,6 +2394,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.visionos", PROPERTY_HINT_ENUM, "metal"), "metal");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.macos", PROPERTY_HINT_ENUM, "metal,vulkan"), "metal");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.ps5", PROPERTY_HINT_ENUM, "agc"), "agc");
+		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/rendering_device/driver.xbox", PROPERTY_HINT_ENUM, "d3d12"), "d3d12");
 
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_vulkan", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
@@ -2613,7 +2614,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 #ifdef VULKAN_ENABLED
 			available_drivers.push_back("vulkan");
 #endif
-#ifdef D3D12_ENABLED
+#if defined(D3D12_ENABLED) || defined(D3D12_SHADER_CONTAINER_ENABLED)
 			available_drivers.push_back("d3d12");
 #endif
 #ifdef METAL_ENABLED

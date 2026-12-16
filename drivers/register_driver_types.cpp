@@ -42,8 +42,10 @@
 #include "drivers/agc/rendering_context_driver_agc.h"
 #include "servers/display/display_server_headless.h"
 
-static RenderingContextDriver *create_agc_context() {
-	return memnew(RenderingContextDriverAGC);
+static RenderingContextDriver *create_agc_context(bool p_for_xbox) {
+	RenderingContextDriverAGC *context = memnew(RenderingContextDriverAGC);
+	context->bakes_for_xbox = p_for_xbox;
+	return context;
 }
 #endif
 

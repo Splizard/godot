@@ -547,6 +547,12 @@ vtn_runtime_spec_ssa(struct vtn_builder *b, struct vtn_value *val)
    vtn_foreach_decoration(b, val, spec_id_decoration_cb, &id);
    vtn_assert(id >= 0);
 
+   if (b->options->patched_spec_constants) {
+      nir_def *patched = nir_load_reloc_const_intel(&b->nb, .param_idx = id);
+      ssa->def = glsl_type_is_boolean(type) ? nir_ine_imm(&b->nb, patched, 0) : patched;
+      return ssa;
+   }
+
    nir_address_format format = b->options->ubo_addr_format;
    unsigned components = nir_address_format_num_components(format);
    unsigned bits = nir_address_format_bit_size(format);
@@ -2972,7 +2978,7 @@ vtn_handle_constant(struct vtn_builder *b, SpvOp opcode,
    }
 
    /* (local) Which constants the code reads when it runs. */
-   if (b->options->runtime_spec_constants) {
+   if (b->options->runtime_spec_constants || b->options->patched_spec_constants) {
       bool runtime = false;
       switch (opcode) {
       case SpvOpSpecConstantTrue:

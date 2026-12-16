@@ -44,12 +44,18 @@ SConscript("winmidi/SCsub")
 
 # Graphics drivers
 if env["rendering_device"]:
+    if env["agc"] or env["agc_shader_container"] or env["d3d12_shader_container"]:
+        # (the shader compilers that are part of the engine.)
+        SConscript("mesa/SCsub")
     if env["vulkan"]:
         SConscript("vulkan/SCsub")
     if env["d3d12"]:
         if "d3d12" not in supported:
             print_error("Target platform '{}' does not support the D3D12 rendering driver".format(env["platform"]))
             Exit(255)
+        SConscript("d3d12/SCsub")
+    elif env["d3d12_shader_container"]:
+        # (for an editor on any platform, without the GPU.)
         SConscript("d3d12/SCsub")
     if env["metal"]:
         if "metal" not in supported:

@@ -66,8 +66,14 @@ DisplayServer *DisplayServerHeadless::create_func(const String &p_rendering_driv
 #endif
 #ifdef AGC_SHADER_CONTAINER_ENABLED
 		if (p_rendering_driver == "agc" && create_agc_context_func != nullptr) {
-			context = create_agc_context_func();
+			context = create_agc_context_func(false);
 		}
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+		// (for the Xbox: what its driver would ask for, of the same stand-in.)
+		if (p_rendering_driver == "d3d12" && create_agc_context_func != nullptr) {
+			context = create_agc_context_func(true);
+		}
+#endif
 #endif
 	}
 	if (context != nullptr) {

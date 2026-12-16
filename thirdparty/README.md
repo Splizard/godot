@@ -732,8 +732,10 @@ Patches:
 - License: MIT, but for `src/c11/impl/threads_{posix,win32}.c` (BSL-1.0), `src/util/softfloat.*` (BSD-3-Clause)
   and `src/util/xxhash.h` (BSD-2-Clause)
 
-The part of Mesa that compiles SPIR-V to machine code for AMD's RDNA2 GPUs: the SPIR-V reader, NIR, what RADV does to
-it, and ACO. `drivers/agc/compiler/agc_compiler.c` is what calls it.
+The parts of Mesa that compile SPIR-V to machine code for AMD's RDNA2 GPUs (the SPIR-V reader, NIR, what RADV does to
+it, and ACO), and to DXIL (the same two, and `src/microsoft/`). `drivers/agc/compiler/agc_compiler.c` calls the first,
+and the container of `drivers/d3d12` the second when it is built with `D3D12_BUILTIN_COMPILER`. `drivers/mesa/SCsub`
+builds them.
 
 Files extracted from upstream source:
 
@@ -741,6 +743,7 @@ Files extracted from upstream source:
 - `generated/`: what Mesa's build generates (configured with `-Dvulkan-drivers=amd -Dllvm=disabled`), with two files cut:
   - `compiler/nir/nir_opt_algebraic.c` by the `compact_algebraic.py` beside it
   - `util/format/u_format_table.c` to its table of descriptions (no functions that convert pixels)
+  - `microsoft/compiler/dxil_nir_algebraic.c` is the output of `src/microsoft/compiler/dxil_nir_algebraic.py`
 - `LICENSE`, put together from `licenses/`
 
 Every `.c` and `.cpp` file is to be compiled, but for `src/c11/impl/`: `threads_posix.c` is for every system other than
@@ -752,6 +755,9 @@ Patches:
 - `0001-in-process-shader-compiler.patch`: settings come from the caller's options and not from the environment, a
   shader that cannot be compiled is an error and does not end the process, and the output is the same whichever compiler
   built this (the order in which a C compiler evaluates arguments is the order of the instructions that they emit)
+- `0002-dxil-for-godot.patch`: what the NIR libraries that the Windows editor links are patched to do (bindings are
+  numbered by set and binding, and what is patched into a compiled shader is reported to `GodotNirCallbacks`: see
+  `drivers/d3d12/d3d12_godot_nir_bridge.h`), and no settings from the environment and no dumps
 
 
 ## meshoptimizer

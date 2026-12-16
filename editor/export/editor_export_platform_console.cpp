@@ -31,9 +31,44 @@
 #include "editor_export_platform_console.h"
 
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "scene/resources/texture.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+
+bool EditorExportPlatformConsole::_can_bake_shaders(const Ref<EditorExportPreset> &p_preset, String &r_error) const {
+	const String driver = _get_baked_driver();
+	if (driver.is_empty()) {
+		return true;
+	}
+	if (!_has_shader_compiler()) {
+		r_error += vformat(TTR("This editor was built without the compiler of the %s's shaders (one that Visual Studio builds has none)."), get_name()) + "\n";
+		return false;
+	}
+	const String method = p_preset->get_project_setting("rendering/renderer/rendering_method");
+	const String current = OS::get_singleton()->get_current_rendering_method();
+	if (method != "forward_plus" && method != "mobile") {
+		r_error += vformat(TTR("The \"%s\" renderer is not one that the %s has: set \"rendering/renderer/rendering_method.%s\" to \"forward_plus\" or \"mobile\"."), method, get_name(), get_os_name().to_lower()) + "\n";
+		return false;
+	}
+	const bool renders = RendererSceneRenderRD::get_singleton() != nullptr;
+	if (!renders || current != method) {
+		const String runs = renders ? vformat(TTR("this one runs with the \"%s\" renderer"), current) : TTR("this one runs without any");
+		r_error += vformat(TTR("The shaders that the %s draws with are compiled by an editor that runs with the project's renderer, and %s. Export from the command line with \"--headless --rendering-driver %s --rendering-method %s\", which needs no GPU."), get_name(), runs, driver, method) + "\n";
+		return false;
+	}
+	return true;
+}
+
+Error EditorExportPlatformConsole::_check_shaders(const Ref<EditorExportPreset> &p_preset) {
+	String error;
+	if (_can_bake_shaders(p_preset, error)) {
+		return OK;
+	}
+	add_message(EXPORT_MESSAGE_ERROR, TTR("Shaders"), error.strip_edges());
+	return ERR_UNCONFIGURED;
+}
 
 void EditorExportPlatformConsole::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
 	if (p_preset->get("texture_format/s3tc_bptc")) {
@@ -43,6 +78,9 @@ void EditorExportPlatformConsole::get_preset_features(const Ref<EditorExportPres
 	if (p_preset->get("texture_format/etc2_astc")) {
 		r_features->push_back("etc2");
 		r_features->push_back("astc");
+	}
+	if (!_get_baked_driver().is_empty()) {
+		r_features->push_back("shader_baker");
 	}
 }
 
@@ -64,7 +102,7 @@ Ref<Texture2D> EditorExportPlatformConsole::get_logo() const {
 
 bool EditorExportPlatformConsole::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
 	r_missing_templates = false;
-	return true;
+	return _can_bake_shaders(p_preset, r_error);
 }
 
 bool EditorExportPlatformConsole::has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const {
@@ -76,6 +114,16 @@ List<String> EditorExportPlatformConsole::get_binary_extensions(const Ref<Editor
 	extensions.push_back("pck");
 	extensions.push_back("zip");
 	return extensions;
+}
+
+Error EditorExportPlatformConsole::export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	Error err = _check_shaders(p_preset);
+	return err == OK ? EditorExportPlatform::export_pack(p_preset, p_debug, p_path, p_flags) : err;
+}
+
+Error EditorExportPlatformConsole::export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	Error err = _check_shaders(p_preset);
+	return err == OK ? EditorExportPlatform::export_zip(p_preset, p_debug, p_path, p_flags) : err;
 }
 
 Error EditorExportPlatformConsole::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {

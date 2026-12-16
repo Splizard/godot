@@ -1,0 +1,12 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_microsoft")
+
+# (a container's shaders are compiled by what drivers/mesa builds.)
+env_container = env_microsoft.Clone()
+env_container.Append(CPPDEFINES=["D3D12_BUILTIN_COMPILER"])
+
+for source in ["dxil_hash", "root_signature_d3d12", "rendering_shader_container_d3d12"]:
+    env_container.add_source_files(env.drivers_sources, "#drivers/d3d12/" + source + ".cpp")

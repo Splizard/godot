@@ -38,6 +38,10 @@ class RenderingContextDriverAGC : public RenderingContextDriver {
 	Device device;
 
 public:
+	// Whether this has the features of the Xbox's driver (drivers/d3d12): with
+	// no GPU, an editor runs its renderers with it to bake their shaders.
+	bool bakes_for_xbox = false;
+
 	// What is drawn to the screen: its size, and whether a new picture waits
 	// for the screen to have shown the last.
 	struct Surface {

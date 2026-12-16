@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		An export is the project's pack alone (a [code].pck[/code] or a [code].zip[/code]): the program that reads it is linked with the console's toolchain, outside of the editor. That program is the engine for Windows, built with [code]xbox=yes[/code], which has the features [code]xbox[/code] and [code]console[/code] in place of [code]windows[/code] and [code]pc[/code].
+		The shaders of the project, and those of its renderer, are always compiled for the console's Direct3D 12 and put in the pack. The editor has to run with the project's renderer for that: with [code]--headless --rendering-driver d3d12[/code] it does on a computer with any operating system and GPU, or none, and has exactly the shaders that the console asks for.
 	</description>
 	<tutorials>
 	</tutorials>

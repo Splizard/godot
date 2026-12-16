@@ -15,6 +15,13 @@ req_version_major = 25
 req_version_minor = 3
 
 Import("env")
+
+if env["d3d12_shader_container"]:
+    # With the shader compiler that is part of the engine (drivers/mesa): the
+    # driver for the Xbox, or for an editor what bakes the shaders of it.
+    SConscript("xbox/SCsub")
+    Return()
+
 env_d3d12_rdd = env.Clone()
 
 # Agility SDK.

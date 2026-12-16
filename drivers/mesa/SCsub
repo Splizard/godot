@@ -1,0 +1,120 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+
+# Mesa's reader and optimizer of SPIR-V (NIR), and what makes of it a console's
+# code: for the PlayStation 5 an AMD GPU's own (drivers/agc/compiler calls it),
+# and for the Xbox DXIL, which Direct3D 12 takes (drivers/d3d12 does).
+
+env_mesa = env.Clone()
+
+mesa_dir = "#thirdparty/mesa/"
+env_mesa.Prepend(
+    CPPPATH=[
+        "#thirdparty/vulkan/include",
+        mesa_dir + "include",
+        mesa_dir + "src",
+        mesa_dir + "src/compiler",
+        mesa_dir + "src/compiler/nir",
+        mesa_dir + "src/compiler/spirv",
+        mesa_dir + "src/util",
+        mesa_dir + "src/util/format",
+        mesa_dir + "generated",
+        mesa_dir + "generated/compiler",
+        mesa_dir + "generated/compiler/nir",
+        mesa_dir + "generated/compiler/spirv",
+        mesa_dir + "generated/util",
+        mesa_dir + "generated/util/format",
+    ]
+)
+
+# What Mesa's build finds out of the compiler (GCC or Clang) and the system.
+# (NDEBUG in a debug build too: what is checked without it is not here.)
+env_mesa.Append(CPPDEFINES=["NDEBUG", "USE_GCC_ATOMIC_BUILTINS", "HAVE_STRUCT_TIMESPEC"])
+if env["platform"] != "windows":
+    env_mesa.Append(CPPDEFINES=["HAVE_PTHREAD"])
+for builtin in [
+    "BSWAP32",
+    "BSWAP64",
+    "CLZ",
+    "CLZLL",
+    "CTZ",
+    "EXPECT",
+    "FFS",
+    "FFSLL",
+    "POPCOUNT",
+    "POPCOUNTLL",
+    "UNREACHABLE",
+    "TYPES_COMPATIBLE_P",
+    "ADD_OVERFLOW",
+]:
+    env_mesa.Append(CPPDEFINES=["HAVE___BUILTIN_" + builtin])
+for attribute in [
+    "CONST",
+    "FLATTEN",
+    "MALLOC",
+    "PURE",
+    "UNUSED",
+    "WARN_UNUSED_RESULT",
+    "FORMAT",
+    "PACKED",
+    "RETURNS_NONNULL",
+    "NORETURN",
+    "COLD",
+]:
+    env_mesa.Append(CPPDEFINES=["HAVE_FUNC_ATTRIBUTE_" + attribute])
+env_mesa.Append(CCFLAGS=["-fno-math-errno", "-fno-trapping-math", "-fno-strict-aliasing", "-fvisibility=hidden"])
+env_mesa.Append(CXXFLAGS=["-fno-rtti"])
+env_mesa.disable_warnings()
+
+env_amd = env_mesa.Clone()
+env_amd.Prepend(
+    CPPPATH=[
+        "#drivers/agc/compiler",
+        "#drivers/agc/compiler/radv",
+        mesa_dir + "src/amd",
+        mesa_dir + "src/amd/common",
+        mesa_dir + "src/amd/common/nir",
+        mesa_dir + "src/amd/compiler",
+        mesa_dir + "src/amd/vulkan",
+        mesa_dir + "src/amd/vulkan/nir",
+        mesa_dir + "generated/amd",
+        mesa_dir + "generated/amd/common",
+        mesa_dir + "generated/amd/compiler",
+    ]
+)
+
+env_microsoft = env_mesa.Clone()
+env_microsoft.Prepend(
+    CPPPATH=[
+        mesa_dir + "src/microsoft/compiler",
+        mesa_dir + "src/microsoft/spirv_to_dxil",
+        mesa_dir + "generated/microsoft/compiler",
+    ]
+)
+
+mesa_obj = []
+for directory, _, files in sorted(os.walk(Dir(mesa_dir).abspath)):
+    path = os.path.relpath(directory, Dir(mesa_dir).abspath).replace("\\", "/")
+    env_directory = env_mesa
+    if path.startswith(("src/amd", "generated/amd")):
+        if not env["agc"] and not env["agc_shader_container"]:
+            continue
+        env_directory = env_amd
+    elif path.startswith(("src/microsoft", "generated/microsoft")):
+        if not env["d3d12_shader_container"]:
+            continue
+        env_directory = env_microsoft
+    for file in sorted(files):
+        if not file.endswith((".c", ".cpp")):
+            continue
+        if path == "src/c11/impl" and (file == "threads_posix.c") == (env["platform"] == "windows"):
+            continue
+        env_directory.add_source_files(mesa_obj, mesa_dir + path + "/" + file)
+
+env.drivers_sources += mesa_obj
+
+Export("env_amd", "env_microsoft")

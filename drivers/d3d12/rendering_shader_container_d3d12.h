@@ -180,6 +180,12 @@ public:
 	virtual Ref<RenderingShaderContainer> create_container() const override;
 	virtual ShaderLanguageVersion get_shader_language_version() const override;
 	virtual ShaderSpirvVersion get_shader_spirv_version(ShaderStage p_stage) const override;
+#ifdef D3D12_SHADER_CONTAINER_ENABLED
+	// What the driver has on the Xbox, whatever the GPU below an emulator has:
+	// the shaders that a renderer asks for depend on it, and an editor that
+	// bakes them has to ask for the same ones.
+	static bool xbox_has_feature(Features p_feature);
+#endif
 	RenderingShaderContainerFormatD3D12();
 	virtual ~RenderingShaderContainerFormatD3D12();
 };

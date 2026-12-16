@@ -197,7 +197,7 @@
 #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.h"
 #endif
 
-#ifdef D3D12_ENABLED
+#if defined(D3D12_ENABLED) || defined(D3D12_SHADER_CONTAINER_ENABLED)
 #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_d3d12.h"
 #endif
 
@@ -9735,7 +9735,7 @@ EditorNode::EditorNode() {
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_vulkan);
 #endif
 
-#ifdef D3D12_ENABLED
+#if defined(D3D12_ENABLED) || defined(D3D12_SHADER_CONTAINER_ENABLED)
 	Ref<ShaderBakerExportPluginPlatformD3D12> shader_baker_export_plugin_platform_d3d12;
 	shader_baker_export_plugin_platform_d3d12.instantiate();
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_d3d12);
