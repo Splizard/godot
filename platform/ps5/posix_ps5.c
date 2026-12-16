@@ -115,6 +115,32 @@ __attribute__((constructor)) static void allocator_locks(void) {
 	__libc.threads_minus_1 = 1;
 }
 
+// A thread has as much stack as whoever makes it asks for, and the C++
+// library asks for none in particular: what the system gives it then is not
+// said anywhere, and the compiler of shaders, which the engine runs on its
+// worker threads, has been seen to use more than 100 KiB. This is linked in the
+// place of the system's, and asks for a size that is enough.
+#define THREAD_STACK_SIZE ((size_t)1 << 20)
+
+// (the system's own call, whose attributes are those that the POSIX ones are
+// another name of. Its errors have the POSIX number in their low byte.)
+int scePthreadCreate(pthread_t *r_thread, const pthread_attr_t *p_attributes, void *(*p_function)(void *), void *p_argument, const char *p_name);
+
+int pthread_create(pthread_t *r_thread, const pthread_attr_t *p_attributes, void *(*p_function)(void *), void *p_argument) {
+	if (p_attributes != NULL) {
+		return scePthreadCreate(r_thread, p_attributes, p_function, p_argument, "") & 0xFF;
+	}
+	pthread_attr_t attributes;
+	int result = pthread_attr_init(&attributes);
+	if (result != 0) {
+		return result;
+	}
+	pthread_attr_setstacksize(&attributes, THREAD_STACK_SIZE);
+	result = scePthreadCreate(r_thread, &attributes, p_function, p_argument, "") & 0xFF;
+	pthread_attr_destroy(&attributes);
+	return result;
+}
+
 // The allocator asks for more memory of __expand_heap, and the C library's
 // maps a piece that is twice the size at every second asking, whatever was
 // asked for. Threads that find nothing free at the same moment each ask

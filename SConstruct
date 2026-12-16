@@ -748,16 +748,17 @@ if not env["rendering_device"] or not (env["forward_mobile_renderer"] or env["fo
     env["agc"] = False
     env["agc_shader_container"] = False
 
-# The container of the AGC driver's shaders needs nothing of the console's
-# system, so an editor on any host has it, to bake the shaders of a project
-# that is exported for the console.
-env["agc_shader_container"] = env["agc_shader_container"] and env.editor_build
-if env["agc_shader_container"]:
-    env.Append(CPPDEFINES=["AGC_SHADER_CONTAINER_ENABLED"])
-
 # Must happen after the flags' definition, as configure is when most flags
 # are actually handled to change compile options, etc.
 detect.configure(env)
+
+# The container of the AGC driver's shaders, and the compiler of them, need
+# nothing of the console's system, so an editor on any host has them, to bake
+# the shaders of a project that is exported for the console. (The compiler is
+# not one that Visual Studio's compiles.)
+env["agc_shader_container"] = env["agc_shader_container"] and env.editor_build and not env.msvc
+if env["agc_shader_container"]:
+    env.Append(CPPDEFINES=["AGC_SHADER_CONTAINER_ENABLED"])
 
 platform_string = env["platform"]
 if env.get("simulator"):

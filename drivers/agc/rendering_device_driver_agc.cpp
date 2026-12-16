@@ -1947,7 +1947,6 @@ bool RenderingDeviceDriverAGC::_stage_registers(const StageInfo &p_stage, uint32
 bool RenderingDeviceDriverAGC::_stage_create(StageInfo &r_stage, const PackedByteArray &p_record) {
 	const AGCShaderStage *record = agc_shader_stage_read(p_record.ptr(), p_record.size());
 	ERR_FAIL_NULL_V_MSG(record, false, "A stage of a shader is not one that the AGC driver reads.");
-	ERR_FAIL_COND_V_MSG(!agc_shader_stage_is_compiled(record), false, "A stage of a shader was not compiled for the console's GPU when the project was exported.");
 	r_stage.record = *record;
 	r_stage.code = _memory_allocate(record->code_size, 256, &r_stage.code_allocated);
 	ERR_FAIL_NULL_V_MSG(r_stage.code, false, "Out of the memory that the GPU reads.");
@@ -2098,14 +2097,12 @@ RDD::ShaderID RenderingDeviceDriverAGC::shader_create_from_container(const Ref<R
 	}
 	shader->layout_bytes = container->layout;
 	shader->layout = agc_shader_layout_read(shader->layout_bytes.ptr(), shader->layout_bytes.size());
-	bool created = shader->layout != nullptr && agc_shader_layout_is_compiled(shader->layout);
+	bool created = shader->layout != nullptr;
 	if (created && (shader->layout->flags & AGC_SHADER_LAYOUT_FLAG_CONSTANTS) && shader->layout->set_count > 0) {
 		shader->constants_set = shader->layout->set_count - 1;
 	}
 	if (!created) {
-		ERR_PRINT(vformat("The shader '%s' was not compiled for the console's GPU when the project was exported: what uses it is not drawn.", String::utf8(container->shader_name.get_data())));
-		// (said once: every variant of the shader gets here.)
-		ERR_PRINT_ONCE("A console compiles no shaders, so it only has those that the export baked: the ones in the project's resources (materials and shaders in .tres, .tscn and .gdshader files) and the engine's own. A shader whose code is made when the project runs, or a material that is made by code with settings that no exported material has, needs a resource with the same code or settings in the project.");
+		ERR_PRINT(vformat("The shader '%s' is not one that the AGC driver reads: what uses it is not drawn.", shader->name));
 	}
 	for (int i = 0; created && i < container->shaders.size(); i++) {
 		PackedByteArray record = container->get_stage_bytes(i);
@@ -2819,17 +2816,33 @@ bool RenderingDeviceDriverAGC::_write_color_target(PM4Stream &p_stream, uint32_t
 		return false;
 	}
 
-	// The level of the layer that is drawn to is given as a picture of its own.
-	const TextureLevel &level = p_texture->levels[p_texture->base_mipmap];
-	uint64_t address = (uint64_t)(uintptr_t)p_texture->memory + (uint64_t)p_texture->base_layer * p_texture->layer_bytes + level.offset;
+	uint64_t address = (uint64_t)(uintptr_t)p_texture->memory;
+	uint32_t view = 0;
+	uint32_t width = 0, height = 0, last_level = 0;
+	if (p_texture->levels.size() > 1 && p_texture->format.depth <= 1 && p_texture->tile_mode == PM4_TILE_LINEAR) {
+		// The texture is the target, and which level and layer of it are drawn
+		// to is said beside it (after Mesa's ac_init_cb_surface), as they are
+		// to a shader that reads it: an emulator that is given the level as a
+		// picture of its own does not find what was drawn to it in the texture.
+		view = p_texture->base_layer | (p_texture->base_layer << 13) | (p_texture->base_mipmap << 26);
+		width = p_texture->levels[0].width;
+		height = p_texture->levels[0].height;
+		last_level = p_texture->levels.size() - 1;
+	} else {
+		// The level of the layer that is drawn to is given as a picture of its own.
+		const TextureLevel &level = p_texture->levels[p_texture->base_mipmap];
+		address += (uint64_t)p_texture->base_layer * p_texture->layer_bytes + level.offset;
+		width = level.width;
+		height = level.height;
+	}
 	uint32_t beside = p_slot * PM4_CB_COLOR_STRIDE;
 	uint32_t later = p_slot * PM4_CB_COLOR_EXT_STRIDE;
 	p_stream.set_context(PM4_CB_COLOR0_BASE + beside, (uint32_t)(address >> 8));
 	p_stream.set_context(PM4_CB_COLOR0_BASE_EXT + later, (uint32_t)(address >> 40) & 0xFF);
-	p_stream.set_context(PM4_CB_COLOR0_VIEW + beside, 0);
+	p_stream.set_context(PM4_CB_COLOR0_VIEW + beside, view);
 	p_stream.set_context(PM4_CB_COLOR0_INFO + beside, pm4_color_info(format, numbers, order));
 	p_stream.set_context(PM4_CB_COLOR0_ATTRIB + beside, 0);
-	p_stream.set_context(PM4_CB_COLOR0_ATTRIB2 + later, (level.height - 1) | ((level.width - 1) << 14));
+	p_stream.set_context(PM4_CB_COLOR0_ATTRIB2 + later, (height - 1) | ((width - 1) << 14) | (last_level << 28));
 	p_stream.set_context(PM4_CB_COLOR0_ATTRIB3 + later, (PM4_RESOURCE_2D << 24) | ((uint32_t)p_texture->tile_mode << 14));
 	return true;
 }

@@ -10,3 +10,5 @@ driver_obj = []
 env_agc.add_source_files(driver_obj, "*.cpp")
 env_agc.add_source_files(driver_obj, "*.c")
 env.drivers_sources += driver_obj
+
+SConscript("compiler/SCsub")

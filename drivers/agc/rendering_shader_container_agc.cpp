@@ -30,13 +30,9 @@
 
 #include "rendering_shader_container_agc.h"
 
-#ifdef TOOLS_ENABLED
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
-#include "core/os/os.h"
-#include "core/os/thread.h"
+#include "compiler/agc_compiler.h"
+
 #include "core/templates/hash_map.h"
-#endif
 
 // RenderingShaderContainerAGC
 
@@ -77,48 +73,10 @@ bool RenderingShaderContainerAGC::_set_stage(uint32_t p_index, RDC::ShaderStage 
 	return true;
 }
 
-bool RenderingShaderContainerAGC::_set_code_not_compiled(const ReflectShader &p_shader) {
-	const LocalVector<ReflectShaderStage> &p_spirv = p_shader.shader_stages;
-
-	AGCShaderLayout header = {};
-	header.magic = AGC_SHADER_LAYOUT_MAGIC;
-	header.version = AGC_SHADER_VERSION;
-	header.size = sizeof(AGCShaderLayout);
-	header.flags = AGC_SHADER_LAYOUT_FLAG_NOT_COMPILED;
-	layout.resize(sizeof(AGCShaderLayout));
-	memcpy(layout.ptrw(), &header, sizeof(AGCShaderLayout));
-
-	shaders.resize(p_spirv.size());
-	for (uint32_t i = 0; i < p_spirv.size(); i++) {
-		PackedByteArray spirv = p_spirv[i].spirv_data();
-
-		AGCShaderStage stage = {};
-		stage.magic = AGC_SHADER_STAGE_MAGIC;
-		stage.version = AGC_SHADER_VERSION;
-		stage.kind = p_spirv[i].shader_stage;
-		stage.flags = AGC_SHADER_STAGE_FLAG_NOT_COMPILED;
-		stage.code_offset = sizeof(AGCShaderStage);
-		stage.code_size = spirv.size();
-		stage.size = stage.code_offset + stage.code_size;
-
-		PackedByteArray record;
-		record.resize(stage.size);
-		memcpy(record.ptrw(), &stage, sizeof(AGCShaderStage));
-		memcpy(record.ptrw() + stage.code_offset, spirv.ptr(), spirv.size());
-		if (!_set_stage(i, p_spirv[i].shader_stage, record)) {
-			return false;
-		}
-	}
-
-	return true;
-}
-
-#ifdef TOOLS_ENABLED
-
 typedef RenderingDeviceCommons RDC;
 
-// What the compiler says of a stage (see the patch to Mesa beside the
-// compiler: it is where the lines are written), by the names it says it under.
+// What the compiler says of a stage (AGCCompiledStage::facts), by the names it
+// says it under.
 struct AGCStageFacts {
 	HashMap<String, Vector<uint64_t>> values;
 	AGCShaderUserData user_data[AGC_SHADER_UD_MAX];
@@ -202,7 +160,6 @@ struct AGCStageFacts {
 				}
 			}
 		}
-		// (A driver without this engine's patch does not say this.)
 		return has("code_size") && has("stage.merged");
 	}
 };
@@ -283,6 +240,24 @@ static bool _uniform_to_vk(RDC::UniformType p_type, uint32_t p_length, uint32_t 
 	return true;
 }
 
+static bool _stage_to_compiler(RDC::ShaderStage p_stage, AGCCompilerStage &r_stage) {
+	switch (p_stage) {
+		case RDC::SHADER_STAGE_VERTEX: {
+			r_stage = AGC_COMPILER_STAGE_VERTEX;
+		} break;
+		case RDC::SHADER_STAGE_FRAGMENT: {
+			r_stage = AGC_COMPILER_STAGE_FRAGMENT;
+		} break;
+		case RDC::SHADER_STAGE_COMPUTE: {
+			r_stage = AGC_COMPILER_STAGE_COMPUTE;
+		} break;
+		default: {
+			return false;
+		}
+	}
+	return true;
+}
+
 // The VkShaderStageFlags of the engine's stages, a bit for a bit.
 static uint32_t _stages_to_vk(BitField<RDC::ShaderStage> p_stages) {
 	static const uint32_t VK_BITS[RDC::SHADER_STAGE_MAX] = { 0x1, 0x10, 0x2, 0x4, 0x20, 0x100, 0x200, 0x400, 0x800, 0x1000 };
@@ -295,48 +270,40 @@ static uint32_t _stages_to_vk(BitField<RDC::ShaderStage> p_stages) {
 	return bits;
 }
 
-bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shader, const String &p_compiler) {
+// What the compiler made of a shader, for as long as it is read.
+struct AGCCompilation {
+	AGCCompilerResult result = {};
+
+	~AGCCompilation() {
+		agc_compiler_result_free(&result);
+	}
+};
+
+bool RenderingShaderContainerAGC::_set_code_from_spirv(const ReflectShader &p_shader) {
 	const LocalVector<ReflectShaderStage> &p_spirv = p_shader.shader_stages;
 	const String name = String::utf8(shader_name.get_data());
 	static const char *STAGE_NAMES[RDC::SHADER_STAGE_MAX] = { "vertex", "fragment", "tesscontrol", "tesseval", "compute", "raygen", "anyhit", "closesthit", "miss", "intersection" };
-	// (What the compiler's driver calls the files of each.)
-	static const char *STAGE_FILES[RDC::SHADER_STAGE_MAX] = { "VS", "FS", "TCS", "TES", "CS", "", "", "", "", "" };
 
-	// The compiler is given the SPIR-V of the stages and what the shader
-	// binds as files, and leaves files, in a directory that is this shader's.
-	// (shaders are compiled by several threads at once, and a temporary
-	// directory's name is the time alone: two that asked in the same
-	// microsecond were given one name, and the second could not make it.)
-	Error err = OK;
-	Ref<DirAccess> directory = DirAccess::create_temp(vformat("agc_shader-%d", (uint64_t)Thread::get_caller_id()), false, &err);
-	ERR_FAIL_COND_V_MSG(directory.is_null() || err != OK, false, vformat("Cannot make a temporary directory to compile the shader '%s' in.", name));
-	const String path = directory->get_current_dir();
-
-	String request;
+	LocalVector<PackedByteArray> spirv;
+	LocalVector<AGCCompilerSource> sources;
+	spirv.resize(p_spirv.size());
 	for (uint32_t i = 0; i < p_spirv.size(); i++) {
-		const String spirv_path = path.path_join(vformat("%d.spv", i));
-		PackedByteArray spirv = p_spirv[i].spirv_data();
-		Ref<FileAccess> file = FileAccess::open(spirv_path, FileAccess::WRITE);
-		ERR_FAIL_COND_V_MSG(file.is_null(), false, vformat("Cannot write '%s' to compile the shader '%s'.", spirv_path, name));
-		file->store_buffer(spirv.ptr(), spirv.size());
-		file->close();
-		request += vformat("stage %s %s\n", STAGE_NAMES[p_spirv[i].shader_stage], spirv_path);
+		AGCCompilerSource source = {};
+		ERR_FAIL_COND_V_MSG(!_stage_to_compiler(p_spirv[i].shader_stage, source.stage), false, vformat("The shader '%s' has a %s stage, which is not compiled for the AGC driver.", name, STAGE_NAMES[p_spirv[i].shader_stage]));
+		spirv[i] = p_spirv[i].spirv_data();
+		source.spirv = (const uint32_t *)spirv[i].ptr();
+		source.spirv_word_count = spirv[i].size() / sizeof(uint32_t);
+		sources.push_back(source);
 	}
-	// (The compiler takes a line's last word for a file's whole name.)
-	ERR_FAIL_COND_V_MSG(path.contains_char(' '), false, vformat("The temporary directory '%s' has a space in its name, which the shader compiler cannot be told.", path));
 
-	uint32_t binding_total = 0;
+	LocalVector<AGCCompilerBinding> request_bindings;
 	for (uint32_t i = 0; i < p_shader.uniform_sets.size(); i++) {
 		for (uint32_t j = 0; j < p_shader.uniform_sets[i].size(); j++) {
 			const ReflectUniform &uniform = p_shader.uniform_sets[i][j];
 			uint32_t type = 0, count = 0;
 			ERR_FAIL_COND_V_MSG(!_uniform_to_vk(uniform.type, uniform.length, type, count), false, vformat("The shader '%s' has a uniform (set %d, binding %d) of a type that is not compiled for the AGC driver.", name, i, uniform.binding));
-			request += vformat("bind %d %d %d %d %d\n", i, uniform.binding, type, count, _stages_to_vk(uniform.stages));
-			binding_total++;
+			request_bindings.push_back({ i, uniform.binding, type, count, _stages_to_vk(uniform.stages) });
 		}
-	}
-	if (p_shader.push_constant_size > 0) {
-		request += vformat("push %d %d\n", p_shader.push_constant_size, _stages_to_vk(p_shader.push_constant_stages));
 	}
 	// A colour for each location up to the highest the fragment stage writes.
 	uint32_t color_count = 0;
@@ -344,83 +311,31 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 		color_count++;
 	}
 	ERR_FAIL_COND_V_MSG(color_count > 8, false, vformat("The shader '%s' writes more than eight colours.", name));
-	request += vformat("colors %d\n", color_count);
-	if (p_shader.has_multiview) {
-		request += "views 2\n";
-	}
 	// The code reads the shader's specialization constants as it runs, from a
 	// set after the shader's own (see AGC_SHADER_LAYOUT_FLAG_CONSTANTS).
 	const bool has_constants = !p_shader.specialization_constants.is_empty();
 	const uint32_t constants_set = p_shader.uniform_sets.size();
 	if (has_constants) {
 		ERR_FAIL_COND_V_MSG(constants_set >= AGC_SHADER_MAX_SETS, false, vformat("The shader '%s' has no set left for its specialization constants.", name));
-		request += vformat("constants %d\n", constants_set);
-		binding_total++;
 	}
 
-	const String request_path = path.path_join("request.txt");
-	{
-		Ref<FileAccess> file = FileAccess::open(request_path, FileAccess::WRITE);
-		ERR_FAIL_COND_V_MSG(file.is_null(), false, vformat("Cannot write '%s' to compile the shader '%s'.", request_path, name));
-		file->store_string(request);
-		file->close();
-	}
+	AGCCompilerRequest request = {};
+	request.sources = sources.ptr();
+	request.source_count = sources.size();
+	request.bindings = request_bindings.ptr();
+	request.binding_count = request_bindings.size();
+	request.push_constant_size = p_shader.push_constant_size;
+	request.color_count = color_count;
+	request.view_count = p_shader.has_multiview ? 2 : 0;
+	request.constants_set = has_constants ? int32_t(constants_set) : -1;
+	request.emulated_gpu = emulated_gpu;
 
-	const String output_path = path.path_join("out");
-	ERR_FAIL_COND_V(directory->make_dir(output_path) != OK, false);
-
-	List<String> arguments;
-	arguments.push_back(request_path);
-	arguments.push_back(output_path);
-	String output;
-	int exit_code = -1;
-	// (shaders are compiled by many threads at once, and the system may have
-	// no room to start a program for a moment: it is asked again.)
-	for (int tries = 0; tries < 8; tries++) {
-		output = String();
-		exit_code = -1;
-		err = OS::get_singleton()->execute(p_compiler, arguments, &output, &exit_code, true);
-		if (err == OK) {
-			break;
-		}
-		OS::get_singleton()->delay_usec(50000 << MIN(tries, 4));
+	AGCCompilation compilation;
+	const AGCCompilerResult &result = compilation.result;
+	if (!agc_compiler_compile(&request, &compilation.result)) {
+		ERR_FAIL_V_MSG(false, vformat("Failed to compile the shader '%s' for the console's GPU: %s", name, result.error != nullptr ? String::utf8(result.error) : String("the compiler did not say why.")));
 	}
-	const bool failed = err != OK || exit_code != 0;
-	{
-		// Whoever looks into what the compiler does can have its files kept:
-		// those of every shader, or of those it failed to compile.
-		String kept = OS::get_singleton()->get_environment("GODOT_AGC_SHADER_KEEP");
-		if (kept.is_empty() && failed) {
-			kept = OS::get_singleton()->get_environment("GODOT_AGC_SHADER_KEEP_FAILED");
-		}
-		if (!kept.is_empty()) {
-			const String kept_path = kept.path_join(name.validate_filename() + "_" + String::num_uint64(OS::get_singleton()->get_ticks_usec()));
-			DirAccess::make_dir_recursive_absolute(kept_path);
-			for (const String &file : directory->get_files()) {
-				directory->copy(path.path_join(file), kept_path.path_join(file));
-			}
-			for (const String &file : DirAccess::get_files_at(output_path)) {
-				directory->copy(output_path.path_join(file), kept_path.path_join(file));
-			}
-			Ref<FileAccess> log = FileAccess::open(kept_path.path_join("output.txt"), FileAccess::WRITE);
-			if (log.is_valid()) {
-				log->store_string(output);
-			}
-		}
-	}
-	if (failed) {
-		// (Of what the compiler said, the lines that are its own.)
-		String said;
-		for (const String &line : output.split("\n", false)) {
-			if (line.begins_with("agcsc:") || line.contains("rror") || line.contains("ssert") || line.contains("SPIR-V")) {
-				said += "\n  " + line;
-			}
-		}
-		if (err != OK || (exit_code == 127 && said.is_empty())) {
-			ERR_FAIL_V_MSG(false, vformat("The AGC shader compiler '%s' (GODOT_AGC_SHADER_COMPILER) could not be run to compile the shader '%s'.", p_compiler, name));
-		}
-		ERR_FAIL_V_MSG(false, vformat("The AGC shader compiler failed (%d) to compile the shader '%s':%s", exit_code, name, said.is_empty() ? String(" it did not say why.") : said));
-	}
+	const uint32_t binding_total = request_bindings.size() + (has_constants ? 1 : 0);
 
 	// The layout.
 
@@ -431,8 +346,7 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 	{
 		// (The compiler's lines are by set and in each set by binding; the
 		// sets it says nothing of have no bindings.)
-		const String text = FileAccess::get_file_as_string(output_path.path_join("layout.txt"), &err);
-		ERR_FAIL_COND_V_MSG(err != OK, false, vformat("The AGC shader compiler left no layout for the shader '%s'.", name));
+		const String text = String::utf8(result.layout);
 		for (const String &line : text.split("\n", false)) {
 			Vector<String> tokens = line.split(" ", false);
 			if (tokens.size() >= 4 && tokens[0] == "set") {
@@ -496,28 +410,21 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 	}
 	ERR_FAIL_NULL_V(agc_shader_layout_read(layout.ptr(), layout.size()), false);
 
-	// The stages: the compiler's driver numbers its files in the order it
-	// compiled them in, which is not the order of the stages.
+	// The stages, which the compiler leaves in the order it compiled them in.
 
 	LocalVector<AGCStageFacts> facts;
-	LocalVector<PackedByteArray> codes;
+	LocalVector<const AGCCompiledStage *> codes;
 	facts.resize(p_spirv.size());
 	codes.resize(p_spirv.size());
-	PackedStringArray files = DirAccess::get_files_at(output_path);
 	for (uint32_t i = 0; i < p_spirv.size(); i++) {
-		const String suffix = String("_") + STAGE_FILES[p_spirv[i].shader_stage];
-		String found;
-		for (const String &file : files) {
-			if (file.get_basename().ends_with(suffix) && file.get_extension() == "txt") {
-				ERR_FAIL_COND_V_MSG(!found.is_empty(), false, vformat("The AGC shader compiler left more than one %s stage for the shader '%s'.", STAGE_NAMES[p_spirv[i].shader_stage], name));
-				found = file.get_basename();
+		codes[i] = nullptr;
+		for (uint32_t j = 0; j < result.stage_count; j++) {
+			if (result.stages[j].stage == sources[i].stage) {
+				codes[i] = &result.stages[j];
 			}
 		}
-		ERR_FAIL_COND_V_MSG(found.is_empty(), false, vformat("The AGC shader compiler left no %s stage for the shader '%s'.", STAGE_NAMES[p_spirv[i].shader_stage], name));
-		const String text = FileAccess::get_file_as_string(output_path.path_join(found + ".txt"), &err);
-		ERR_FAIL_COND_V_MSG(err != OK || !facts[i].parse(text), false, vformat("What the AGC shader compiler says of the %s stage of the shader '%s' is not understood: is its driver the one this engine's patch was made for?", STAGE_NAMES[p_spirv[i].shader_stage], name));
-		codes[i] = FileAccess::get_file_as_bytes(output_path.path_join(found + ".bin"), &err);
-		ERR_FAIL_COND_V_MSG(err != OK || (uint64_t)codes[i].size() != facts[i].get("code_size"), false, vformat("The AGC shader compiler left no code for the %s stage of the shader '%s'.", STAGE_NAMES[p_spirv[i].shader_stage], name));
+		ERR_FAIL_NULL_V_MSG(codes[i], false, vformat("The AGC shader compiler left no %s stage for the shader '%s'.", STAGE_NAMES[p_spirv[i].shader_stage], name));
+		ERR_FAIL_COND_V_MSG(!facts[i].parse(String::utf8(codes[i]->facts)) || codes[i]->code_size != facts[i].get("code_size"), false, vformat("What the AGC shader compiler says of the %s stage of the shader '%s' is not understood.", STAGE_NAMES[p_spirv[i].shader_stage], name));
 	}
 
 	const AGCStageFacts *vertex_facts = nullptr;
@@ -536,7 +443,7 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 		stage.kind = p_spirv[i].shader_stage;
 		// (The code starts where a vector of four floats would.)
 		stage.code_offset = (sizeof(AGCShaderStage) + 15) & ~15u;
-		stage.code_size = codes[i].size();
+		stage.code_size = codes[i]->code_size;
 		stage.exec_size = f.get("exec_size");
 		stage.size = stage.code_offset + ((stage.code_size + 3) & ~3u);
 		stage.wave_size = f.get("stage.wave_size");
@@ -706,7 +613,7 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 		PackedByteArray record;
 		record.resize_initialized(stage.size);
 		memcpy(record.ptrw(), &stage, sizeof(AGCShaderStage));
-		memcpy(record.ptrw() + stage.code_offset, codes[i].ptr(), codes[i].size());
+		memcpy(record.ptrw() + stage.code_offset, codes[i]->code, codes[i]->code_size);
 		ERR_FAIL_NULL_V(agc_shader_stage_read(record.ptr(), record.size()), false);
 		if (!_set_stage(i, p_spirv[i].shader_stage, record)) {
 			return false;
@@ -714,19 +621,6 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 	}
 
 	return true;
-}
-
-#endif // TOOLS_ENABLED
-
-bool RenderingShaderContainerAGC::_set_code_from_spirv(const ReflectShader &p_shader) {
-#ifdef TOOLS_ENABLED
-	// The program that compiles for the console's GPU, if this machine has it.
-	const String compiler = OS::get_singleton()->get_environment("GODOT_AGC_SHADER_COMPILER");
-	if (!compiler.is_empty()) {
-		return _set_code_compiled(p_shader, compiler);
-	}
-#endif
-	return _set_code_not_compiled(p_shader);
 }
 
 uint32_t RenderingShaderContainerAGC::_from_bytes_footer_extra_data(const uint8_t *p_bytes) {
@@ -748,7 +642,7 @@ uint32_t RenderingShaderContainerAGC::_to_bytes_footer_extra_data(uint8_t *p_byt
 
 // RenderingShaderContainerFormatAGC
 Ref<RenderingShaderContainer> RenderingShaderContainerFormatAGC::create_container() const {
-	return memnew(RenderingShaderContainerAGC);
+	return memnew(RenderingShaderContainerAGC(emulated_gpu));
 }
 
 RenderingDeviceCommons::ShaderLanguageVersion RenderingShaderContainerFormatAGC::get_shader_language_version() const {
@@ -759,6 +653,7 @@ RenderingDeviceCommons::ShaderSpirvVersion RenderingShaderContainerFormatAGC::ge
 	return SHADER_SPIRV_VERSION_1_3;
 }
 
-RenderingShaderContainerFormatAGC::RenderingShaderContainerFormatAGC() {}
+RenderingShaderContainerFormatAGC::RenderingShaderContainerFormatAGC(bool p_emulated_gpu) :
+		emulated_gpu(p_emulated_gpu) {}
 
 RenderingShaderContainerFormatAGC::~RenderingShaderContainerFormatAGC() {}

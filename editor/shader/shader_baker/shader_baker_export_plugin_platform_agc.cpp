@@ -33,7 +33,9 @@
 #include "drivers/agc/rendering_shader_container_agc.h"
 
 RenderingShaderContainerFormat *ShaderBakerExportPluginPlatformAGC::create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
-	return memnew(RenderingShaderContainerFormatAGC);
+	// (for an engine that was built with ps5_emulator=yes.)
+	const bool emulated_gpu = p_preset->get_custom_features().remove_char(' ').split(",").has("ps5_emulator");
+	return memnew(RenderingShaderContainerFormatAGC(emulated_gpu));
 }
 
 bool ShaderBakerExportPluginPlatformAGC::matches_driver(const String &p_driver) {

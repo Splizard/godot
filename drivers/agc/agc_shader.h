@@ -50,11 +50,6 @@
 // (its "user data": SPI_SHADER_USER_DATA_*, COMPUTE_USER_DATA_*) and tables of
 // descriptors laid out as RADV lays them out. The numbers that follow are
 // RADV's; where a comment names a register it is one of the GPU's.
-//
-// When the editor that exports has no compiler, a stage's record has
-// AGC_SHADER_STAGE_FLAG_NOT_COMPILED and its code is the stage's SPIR-V, the
-// layout has AGC_SHADER_LAYOUT_FLAG_NOT_COMPILED and no sets, and the driver
-// cannot draw with the shader.
 
 #include <stdint.h>
 #include <string.h>
@@ -151,9 +146,6 @@ enum AGCShaderUserDataID {
 
 // AGCShaderStage::flags.
 enum AGCShaderStageFlags {
-	// The code is not the GPU's but the stage's SPIR-V, and nothing else of
-	// the record but its sizes and its kind means anything.
-	AGC_SHADER_STAGE_FLAG_NOT_COMPILED = 1u << 0,
 	// The stage makes its own primitives (it runs as the hardware's geometry
 	// stage, "NGG"), as every vertex stage of this GPU's does.
 	AGC_SHADER_STAGE_FLAG_NGG = 1u << 1,
@@ -354,8 +346,6 @@ struct AGCShaderStage {
 
 // AGCShaderLayout::flags.
 enum AGCShaderLayoutFlags {
-	// The shader was not compiled, see AGC_SHADER_STAGE_FLAG_NOT_COMPILED.
-	AGC_SHADER_LAYOUT_FLAG_NOT_COMPILED = 1u << 0,
 	// The shader was compiled to draw several views at once: the driver
 	// draws once for each with AGC_SHADER_UD_VIEW_INDEX set.
 	AGC_SHADER_LAYOUT_FLAG_MULTIVIEW = 1u << 1,
@@ -457,11 +447,6 @@ static inline const AGCShaderStage *agc_shader_stage_read(const uint8_t *p_bytes
 	return stage;
 }
 
-// Whether a stage holds code that the GPU can run.
-static inline bool agc_shader_stage_is_compiled(const AGCShaderStage *p_stage) {
-	return (p_stage->flags & AGC_SHADER_STAGE_FLAG_NOT_COMPILED) == 0;
-}
-
 // The code of a stage (AGCShaderStage::code_size bytes).
 static inline const uint8_t *agc_shader_stage_code(const AGCShaderStage *p_stage) {
 	return (const uint8_t *)p_stage + p_stage->code_offset;
@@ -510,10 +495,6 @@ static inline const AGCShaderLayout *agc_shader_layout_read(const uint8_t *p_byt
 		}
 	}
 	return layout;
-}
-
-static inline bool agc_shader_layout_is_compiled(const AGCShaderLayout *p_layout) {
-	return (p_layout->flags & AGC_SHADER_LAYOUT_FLAG_NOT_COMPILED) == 0;
 }
 
 // A set of a layout, or nullptr if it has no such set.

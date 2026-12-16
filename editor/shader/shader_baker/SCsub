@@ -16,5 +16,6 @@ if env["agc_shader_container"]:
     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_agc.cpp")
     if not env["agc"]:
         # The container alone, of a driver that is not built for this platform:
-        # it is all an editor needs of it to bake shaders.
+        # it is all an editor needs of it to bake shaders, with the compiler.
         env.add_source_files(env.editor_sources, "#drivers/agc/rendering_shader_container_agc.cpp")
+        SConscript("#drivers/agc/compiler/SCsub")

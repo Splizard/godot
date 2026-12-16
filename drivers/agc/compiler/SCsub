@@ -1,0 +1,98 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+
+# The compiler of shaders to the console's machine code: for the console's
+# driver, and for an editor on any host, which bakes them.
+
+env_compiler = env.Clone()
+
+mesa_dir = "#thirdparty/mesa/"
+env_compiler.Prepend(
+    CPPPATH=[
+        "#drivers/agc/compiler",
+        "#drivers/agc/compiler/radv",
+        "#thirdparty/vulkan/include",
+        mesa_dir + "include",
+        mesa_dir + "src",
+        mesa_dir + "src/amd",
+        mesa_dir + "src/amd/common",
+        mesa_dir + "src/amd/common/nir",
+        mesa_dir + "src/amd/compiler",
+        mesa_dir + "src/amd/vulkan",
+        mesa_dir + "src/amd/vulkan/nir",
+        mesa_dir + "src/compiler",
+        mesa_dir + "src/compiler/nir",
+        mesa_dir + "src/compiler/spirv",
+        mesa_dir + "src/util",
+        mesa_dir + "src/util/format",
+        mesa_dir + "generated",
+        mesa_dir + "generated/amd",
+        mesa_dir + "generated/amd/common",
+        mesa_dir + "generated/amd/compiler",
+        mesa_dir + "generated/compiler",
+        mesa_dir + "generated/compiler/nir",
+        mesa_dir + "generated/compiler/spirv",
+        mesa_dir + "generated/util",
+        mesa_dir + "generated/util/format",
+    ]
+)
+
+# What Mesa's build finds out of the compiler (GCC or Clang) and the system.
+# (NDEBUG in a debug build too: what is checked without it is not here.)
+env_compiler.Append(CPPDEFINES=["NDEBUG", "USE_GCC_ATOMIC_BUILTINS", "HAVE_STRUCT_TIMESPEC"])
+if env["platform"] != "windows":
+    env_compiler.Append(CPPDEFINES=["HAVE_PTHREAD"])
+for builtin in [
+    "BSWAP32",
+    "BSWAP64",
+    "CLZ",
+    "CLZLL",
+    "CTZ",
+    "EXPECT",
+    "FFS",
+    "FFSLL",
+    "POPCOUNT",
+    "POPCOUNTLL",
+    "UNREACHABLE",
+    "TYPES_COMPATIBLE_P",
+    "ADD_OVERFLOW",
+]:
+    env_compiler.Append(CPPDEFINES=["HAVE___BUILTIN_" + builtin])
+for attribute in [
+    "CONST",
+    "FLATTEN",
+    "MALLOC",
+    "PURE",
+    "UNUSED",
+    "WARN_UNUSED_RESULT",
+    "FORMAT",
+    "PACKED",
+    "RETURNS_NONNULL",
+    "NORETURN",
+    "COLD",
+]:
+    env_compiler.Append(CPPDEFINES=["HAVE_FUNC_ATTRIBUTE_" + attribute])
+env_compiler.Append(CCFLAGS=["-fno-math-errno", "-fno-trapping-math", "-fno-strict-aliasing", "-fvisibility=hidden"])
+env_compiler.Append(CXXFLAGS=["-fno-rtti"])
+env_compiler.disable_warnings()
+
+compiler_obj = []
+env_compiler.add_source_files(compiler_obj, "agc_compiler.c")
+
+for directory, _, files in sorted(os.walk(Dir(mesa_dir).abspath)):
+    path = os.path.relpath(directory, Dir(mesa_dir).abspath).replace("\\", "/")
+    for file in sorted(files):
+        if not file.endswith((".c", ".cpp")):
+            continue
+        if path == "src/c11/impl" and (file == "threads_posix.c") == (env["platform"] == "windows"):
+            continue
+        env_compiler.add_source_files(compiler_obj, mesa_dir + path + "/" + file)
+
+if env["agc"]:
+    env.drivers_sources += compiler_obj
+else:
+    env.editor_sources += compiler_obj

@@ -1,0 +1,2963 @@
+--- a/src/amd/common/ac_shader_args.h
++++ b/src/amd/common/ac_shader_args.h
+@@ -35,6 +35,10 @@
+ #define AC_MAX_ARGS 384 /* including all VS->TCS IO */
+ 
+ struct ac_shader_args {
++   /* (local) The code is for an emulator of the GPU, which takes the layer to be the 11 bits that a target has layers
++    * of. */
++   bool emulated_gpu;
++
+    /* Info on how to declare arguments */
+    struct {
+       enum ac_arg_type type;
+--- a/src/amd/common/nir/ac_nir.c
++++ b/src/amd/common/nir/ac_nir.c
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "ac_gpu_info.h"
+ #include "ac_nir.h"
+ #include "ac_nir_helpers.h"
+--- a/src/amd/common/nir/ac_nir_lower_intrinsics_to_args.c
++++ b/src/amd/common/nir/ac_nir_lower_intrinsics_to_args.c
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "ac_nir.h"
+ #include "ac_nir_helpers.h"
+ #include "ac_gpu_info.h"
+@@ -314,7 +315,7 @@
+       break;
+    case nir_intrinsic_load_layer_id:
+       replacement = ac_nir_unpack_arg(b, s->args, s->args->ancillary,
+-                                      16, s->gfx_level >= GFX12 ? 14 : 13);
++                                      16, s->args->emulated_gpu ? 11 : s->gfx_level >= GFX12 ? 14 : 13);
+       break;
+    case nir_intrinsic_load_barycentric_optimize_amd: {
+       nir_def *prim_mask = ac_nir_load_arg(b, s->args, s->args->prim_mask);
+--- a/src/amd/common/nir/ac_nir_lower_mem_access_bit_sizes.c
++++ b/src/amd/common/nir/ac_nir_lower_mem_access_bit_sizes.c
+@@ -4,7 +4,6 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
+-#include "util/blake3/blake3_impl.h"
+ #include "ac_nir.h"
+ #include "ac_nir_helpers.h"
+ 
+@@ -112,7 +111,7 @@
+       /* Don't use >64-bit LDS loads for performance reasons. */
+       unsigned max_bytes = intrin == nir_intrinsic_store_shared && cb_data->gfx_level >= GFX7 ? 16 : 8;
+       bytes = MIN3(bytes, combined_align, max_bytes);
+-      bytes = bytes == 12 ? bytes : round_down_to_power_of_2(bytes);
++      bytes = bytes == 12 ? bytes : 1u << util_logbase2(bytes);
+ 
+       /* Split unsupported shared access. */
+       res.bit_size = MIN2(bit_size, bytes * 8ull);
+--- a/src/amd/common/nir/ac_nir_lower_tess_io_to_mem.c
++++ b/src/amd/common/nir/ac_nir_lower_tess_io_to_mem.c
+@@ -913,8 +913,7 @@
+     *
+     * Disable the shader cache if you set the environment variable.
+     */
+-   if (debug_get_bool_option("AMD_FAST_HS_MSG", true) &&
+-       (st->tcs_info.all_tess_levels_are_effectively_zero ||
++   if ((st->tcs_info.all_tess_levels_are_effectively_zero ||
+         st->tcs_info.all_tess_levels_are_effectively_one)) {
+       if (st->gfx_level >= GFX11) {
+          nir_if *if_subgroup0 = nir_push_if(b, nir_ieq_imm(b, nir_load_subgroup_id(b), 0));
+--- a/src/amd/compiler/aco_assembler.cpp
++++ b/src/amd/compiler/aco_assembler.cpp
+@@ -9,7 +9,6 @@
+ 
+ #include "common/sid.h"
+ 
+-#include "util/memstream.h"
+ 
+ #include "ac_shader_util.h"
+ #include <algorithm>
+@@ -1270,20 +1269,8 @@
+ 
+    uint32_t opcode = ctx.opcode[(int)instr->opcode];
+    if (opcode == (uint32_t)-1) {
+-      char* outmem;
+-      size_t outsize;
+-      struct u_memstream mem;
+-      u_memstream_open(&mem, &outmem, &outsize);
+-      FILE* const memf = u_memstream_get(&mem);
+-
+-      fprintf(memf, "Unsupported opcode: ");
+-      aco_print_instr(ctx.gfx_level, instr, memf);
+-      u_memstream_close(&mem);
+-
+-      aco_err(ctx.program, outmem);
+-      free(outmem);
+-
+-      abort();
++      aco_err(ctx.program, "Unsupported opcode: %s", instr_info.name[(int)instr->opcode]);
++      return;
+    }
+ 
+    switch (instr->format) {
+@@ -1463,13 +1450,10 @@
+    bool may_skip_export = program->stage.hw == AC_HW_PIXEL_SHADER && program->gfx_level >= GFX10;
+ 
+    if (!exported && !may_skip_export) {
+-      /* Abort in order to avoid a GPU hang. */
+       bool is_vertex_or_ngg = (program->stage.hw == AC_HW_VERTEX_SHADER ||
+                                program->stage.hw == AC_HW_NEXT_GEN_GEOMETRY_SHADER);
+       aco_err(program,
+               "Missing export in %s shader:", is_vertex_or_ngg ? "vertex or NGG" : "fragment");
+-      aco_print_program(program, stderr);
+-      abort();
+    }
+ }
+ 
+--- a/src/amd/compiler/aco_insert_exec_mask.cpp
++++ b/src/amd/compiler/aco_insert_exec_mask.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "aco_builder.h"
+ #include "aco_ir.h"
+ 
+@@ -821,6 +822,9 @@
+          bld.insert(std::move(next));
+       }
+ 
++      if (program->emulated_gpu)
++         local_exact_and = nullptr;
++
+       if (local_exact_and) {
+          bld.sop1(Builder::s_or_saveexec, Definition(exact_mask.physReg(), bld.lm),
+                   Definition(scc, s1), Definition(exec, bld.lm), wqm_mask, Operand(exec, bld.lm));
+--- a/src/amd/compiler/aco_interface.cpp
++++ b/src/amd/compiler/aco_interface.cpp
+@@ -8,12 +8,10 @@
+ 
+ #include "aco_ir.h"
+ 
+-#include "util/memstream.h"
+ 
+ #include "ac_gpu_info.h"
+ #include "nir.h"
+ #include <array>
+-#include <iostream>
+ #include <vector>
+ 
+ using namespace aco;
+@@ -31,35 +29,6 @@
+ }
+ 
+ static std::string
+-get_disasm_string(Program* program, std::vector<uint32_t>& code, unsigned exec_size)
+-{
+-   std::string disasm;
+-
+-   char* data = NULL;
+-   size_t disasm_size = 0;
+-   struct u_memstream mem;
+-   if (u_memstream_open(&mem, &data, &disasm_size)) {
+-      FILE* const memf = u_memstream_get(&mem);
+-      if (check_print_asm_support(program)) {
+-         print_asm(program, code, exec_size / 4u, memf);
+-      } else {
+-         fprintf(memf, "Shader disassembly is not supported in the current configuration"
+-#if !AMD_LLVM_AVAILABLE
+-                       " (LLVM not available)"
+-#endif
+-                       ", falling back to print_program.\n\n");
+-         aco_print_program(program, memf);
+-      }
+-      fputc(0, memf);
+-      u_memstream_close(&mem);
+-      disasm = std::string(data, data + disasm_size);
+-      free(data);
+-   }
+-
+-   return disasm;
+-}
+-
+-static std::string
+ aco_postprocess_shader(const struct aco_compiler_options* options,
+                        std::unique_ptr<Program>& program)
+ {
+@@ -104,21 +73,6 @@
+       collect_presched_stats(program.get());
+    spill(program.get());
+ 
+-   if (options->record_ir) {
+-      char* data = NULL;
+-      size_t size = 0;
+-      u_memstream mem;
+-      if (u_memstream_open(&mem, &data, &size)) {
+-         FILE* const memf = u_memstream_get(&mem);
+-         aco_print_program(program.get(), memf);
+-         fputc(0, memf);
+-         u_memstream_close(&mem);
+-      }
+-
+-      llvm_ir = std::string(data, data + size);
+-      free(data);
+-   }
+-
+    if ((debug_flags & DEBUG_LIVE_INFO) && options->dump_ir)
+       aco_print_program(program.get(), stderr, print_live_vars | print_kill);
+ 
+@@ -129,13 +83,6 @@
+    /* Register Allocation */
+    register_allocation(program.get());
+ 
+-   if (validate_ra(program.get())) {
+-      aco_print_program(program.get(), stderr);
+-      abort();
+-   } else if (options->dump_ir) {
+-      aco_print_program(program.get(), stderr);
+-   }
+-
+    validate(program.get());
+ 
+    /* Optimization */
+@@ -179,50 +126,6 @@
+    return llvm_ir;
+ }
+ 
+-typedef void(select_shader_part_callback)(Program* program, void* pinfo, ac_shader_config* config,
+-                                          const struct aco_compiler_options* options,
+-                                          const struct aco_shader_info* info,
+-                                          const struct ac_shader_args* args);
+-
+-static void
+-aco_compile_shader_part(const struct aco_compiler_options* options,
+-                        const struct aco_shader_info* info, const struct ac_shader_args* args,
+-                        select_shader_part_callback select_shader_part, void* pinfo,
+-                        aco_shader_part_callback* build_binary, void** binary,
+-                        bool is_prolog = false)
+-{
+-   init();
+-
+-   ac_shader_config config = {0};
+-   std::unique_ptr<Program> program{new Program};
+-
+-   program->collect_statistics = options->record_stats;
+-   memset(&program->statistics, 0, sizeof(program->statistics));
+-
+-   program->debug.func = options->debug.func;
+-   program->debug.private_data = options->debug.private_data;
+-
+-   program->is_prolog = is_prolog;
+-   program->is_epilog = !is_prolog;
+-
+-   /* Instruction selection */
+-   select_shader_part(program.get(), pinfo, &config, options, info, args);
+-
+-   aco_postprocess_shader(options, program);
+-
+-   /* assembly */
+-   std::vector<uint32_t> code;
+-   bool append_endpgm = !(options->is_opengl && is_prolog);
+-   unsigned exec_size = emit_program(program.get(), code, NULL, append_endpgm);
+-
+-   std::string disasm;
+-   if (options->record_asm)
+-      disasm = get_disasm_string(program.get(), code, exec_size);
+-
+-   (*build_binary)(binary, config.num_sgprs, config.num_vgprs, code.data(), code.size(),
+-                   disasm.data(), disasm.size());
+-}
+-
+ } /* end namespace */
+ 
+ void
+@@ -243,6 +146,8 @@
+ 
+    /* Instruction Selection */
+    select_program(program.get(), shader_count, shaders, &config, options, info, args);
++   if (program->failed)
++      return;
+ 
+    std::string llvm_ir = aco_postprocess_shader(options, program);
+ 
+@@ -254,161 +159,19 @@
+     */
+    bool append_endpgm = !(options->is_opengl && info->ps.has_epilog);
+    unsigned exec_size = emit_program(program.get(), code, &symbols, append_endpgm);
++   if (program->failed)
++      return;
+ 
+    if (program->collect_statistics)
+       collect_postasm_stats(program.get(), code);
+ 
+    std::string disasm;
+-   if (options->record_asm)
+-      disasm = get_disasm_string(program.get(), code, exec_size);
+ 
+    (*build_binary)(binary, &config, llvm_ir.c_str(), llvm_ir.size(), disasm.c_str(), disasm.size(),
+                    &program->statistics, exec_size, code.data(), code.size(), symbols.data(),
+                    symbols.size(), program->debug_info.data(), program->debug_info.size());
+ }
+ 
+-void
+-aco_compile_rt_prolog(const struct aco_compiler_options* options,
+-                      const struct aco_shader_info* info, const struct ac_shader_args* in_args,
+-                      const struct ac_shader_args* out_args, aco_callback* build_prolog,
+-                      void** binary)
+-{
+-   init();
+-
+-   /* create program */
+-   ac_shader_config config = {0};
+-   std::unique_ptr<Program> program{new Program};
+-   program->collect_statistics = false;
+-   program->debug.func = NULL;
+-   program->debug.private_data = NULL;
+-
+-   select_rt_prolog(program.get(), &config, options, info, in_args, out_args);
+-   validate(program.get());
+-   insert_waitcnt(program.get());
+-   insert_NOPs(program.get());
+-   if (program->gfx_level >= GFX11)
+-      insert_delay_alu(program.get());
+-   if (program->gfx_level >= GFX10)
+-      form_hard_clauses(program.get());
+-   if (program->gfx_level >= GFX11)
+-      combine_delay_alu(program.get());
+-
+-   if (options->dump_ir)
+-      aco_print_program(program.get(), stderr);
+-
+-   /* assembly */
+-   std::vector<uint32_t> code;
+-   code.reserve(align(program->blocks[0].instructions.size() * 2, 16));
+-   unsigned exec_size = emit_program(program.get(), code);
+-
+-   std::string disasm;
+-   if (options->record_asm)
+-      disasm = get_disasm_string(program.get(), code, exec_size);
+-
+-   (*build_prolog)(binary, &config, NULL, 0, disasm.c_str(), disasm.size(), NULL, exec_size,
+-                   code.data(), code.size(), NULL, 0, NULL, 0);
+-}
+-
+-void
+-aco_compile_vs_prolog(const struct aco_compiler_options* options,
+-                      const struct aco_shader_info* info, const struct aco_vs_prolog_info* pinfo,
+-                      const struct ac_shader_args* args, aco_shader_part_callback* build_prolog,
+-                      void** binary)
+-{
+-   init();
+-
+-   /* create program */
+-   ac_shader_config config = {0};
+-   std::unique_ptr<Program> program{new Program};
+-   program->collect_statistics = false;
+-   program->debug.func = NULL;
+-   program->debug.private_data = NULL;
+-
+-   /* create IR */
+-   select_vs_prolog(program.get(), pinfo, &config, options, info, args);
+-   validate(program.get());
+-   insert_NOPs(program.get());
+-   if (program->gfx_level >= GFX10)
+-      form_hard_clauses(program.get());
+-
+-   if (options->dump_ir)
+-      aco_print_program(program.get(), stderr);
+-
+-   /* assembly */
+-   std::vector<uint32_t> code;
+-   code.reserve(align(program->blocks[0].instructions.size() * 2, 16));
+-   unsigned exec_size = emit_program(program.get(), code);
+-
+-   std::string disasm;
+-   if (options->record_asm)
+-      disasm = get_disasm_string(program.get(), code, exec_size);
+-
+-   (*build_prolog)(binary, config.num_sgprs, config.num_vgprs, code.data(), code.size(),
+-                   disasm.data(), disasm.size());
+-}
+-
+-void
+-aco_compile_ps_epilog(const struct aco_compiler_options* options,
+-                      const struct aco_shader_info* info, const struct aco_ps_epilog_info* pinfo,
+-                      const struct ac_shader_args* args, aco_shader_part_callback* build_epilog,
+-                      void** binary)
+-{
+-   aco_compile_shader_part(options, info, args, select_ps_epilog, (void*)pinfo, build_epilog,
+-                           binary);
+-}
+-
+-void
+-aco_compile_ps_prolog(const struct aco_compiler_options* options,
+-                      const struct aco_shader_info* info, const struct aco_ps_prolog_info* pinfo,
+-                      const struct ac_shader_args* args, aco_shader_part_callback* build_prolog,
+-                      void** binary)
+-{
+-   aco_compile_shader_part(options, info, args, select_ps_prolog, (void*)pinfo, build_prolog,
+-                           binary, true);
+-}
+-
+-void
+-aco_compile_trap_handler(const struct aco_compiler_options* options,
+-                         const struct aco_shader_info* info, const struct ac_shader_args* args,
+-                         aco_callback* build_binary, void** binary)
+-{
+-   init();
+-
+-   ac_shader_config config = {0};
+-   std::unique_ptr<Program> program{new Program};
+-   program->collect_statistics = false;
+-   program->debug.func = NULL;
+-   program->debug.private_data = NULL;
+-
+-   select_trap_handler_shader(program.get(), &config, options, info, args);
+-
+-   if (options->dump_preoptir)
+-      aco_print_program(program.get(), stderr);
+-   validate(program.get());
+-
+-   insert_exec_mask(program.get());
+-   validate(program.get());
+-
+-   lower_to_hw_instr(program.get());
+-   lower_branches(program.get());
+-   validate(program.get());
+-
+-   insert_waitcnt(program.get());
+-   insert_NOPs(program.get());
+-
+-   /* assembly */
+-   std::vector<uint32_t> code;
+-   code.reserve(align(program->blocks[0].instructions.size() * 2, 16));
+-   unsigned exec_size = emit_program(program.get(), code);
+-
+-   std::string disasm;
+-   if (options->record_asm)
+-      disasm = get_disasm_string(program.get(), code, exec_size);
+-
+-   (*build_binary)(binary, &config, NULL, 0, disasm.c_str(), disasm.size(), NULL, exec_size,
+-                   code.data(), code.size(), NULL, 0, NULL, 0);
+-}
+-
+ uint64_t
+ aco_get_codegen_flags()
+ {
+@@ -485,18 +248,3 @@
+    default: return false;
+    }
+ }
+-
+-void
+-aco_print_asm(const struct radeon_info *info, unsigned wave_size,
+-              uint32_t *binary, unsigned num_dw)
+-{
+-   std::vector<uint32_t> binarray(binary, binary + num_dw);
+-   aco::Program prog;
+-
+-   prog.gfx_level = info->gfx_level;
+-   prog.family = info->family;
+-   prog.wave_size = wave_size;
+-   prog.blocks.push_back(aco::Block());
+-
+-   aco::print_asm(&prog, binarray, num_dw, stderr);
+-}
+--- a/src/amd/compiler/aco_ir.cpp
++++ b/src/amd/compiler/aco_ir.cpp
+@@ -8,9 +8,7 @@
+ 
+ #include "aco_builder.h"
+ 
+-#include "util/u_debug.h"
+-
+-#include "c11/threads.h"
++#include "util/ralloc.h"
+ 
+ #include "ac_descriptors.h"
+ #include "amdgfxregs.h"
+@@ -19,44 +17,25 @@
+ 
+ thread_local aco::monotonic_buffer_resource* instruction_buffer = nullptr;
+ 
+-uint64_t debug_flags = 0;
+-
+-static const struct debug_control aco_debug_options[] = {
+-   {"validateir", DEBUG_VALIDATE_IR},
+-   {"validatera", DEBUG_VALIDATE_RA},
+-   {"validate-livevars", DEBUG_VALIDATE_LIVE_VARS},
+-   {"validateopt", DEBUG_VALIDATE_OPT},
+-   {"novalidate", DEBUG_NO_VALIDATE},
+-   {"force-waitcnt", DEBUG_FORCE_WAITCNT},
+-   {"force-waitdeps", DEBUG_FORCE_WAITDEPS},
+-   {"novn", DEBUG_NO_VN},
+-   {"noopt", DEBUG_NO_OPT},
+-   {"nosched", DEBUG_NO_SCHED | DEBUG_NO_SCHED_ILP | DEBUG_NO_SCHED_VOPD},
+-   {"nosched-ilp", DEBUG_NO_SCHED_ILP},
+-   {"nosched-vopd", DEBUG_NO_SCHED_VOPD},
+-   {"perfinfo", DEBUG_PERF_INFO},
+-   {"liveinfo", DEBUG_LIVE_INFO},
+-   {NULL, 0}};
+-
+-static once_flag init_once_flag = ONCE_FLAG_INIT;
+-
+-static void
+-init_once()
++void
++init()
+ {
+-   debug_flags = parse_debug_string(getenv("ACO_DEBUG"), aco_debug_options);
+-
+-#ifndef NDEBUG
+-   /* enable some flags by default on debug builds */
+-   if (!(debug_flags & aco::DEBUG_NO_VALIDATE)) {
+-      debug_flags |= aco::DEBUG_VALIDATE_IR | DEBUG_VALIDATE_OPT;
+-   }
+-#endif
+ }
+ 
+ void
+-init()
++_aco_err(Program* program, const char* file, unsigned line, const char* fmt, ...)
+ {
+-   call_once(&init_once_flag, init_once);
++   va_list args;
++
++   va_start(args, fmt);
++   char* msg = ralloc_vasprintf(NULL, fmt, args);
++   va_end(args);
++
++   program->failed = true;
++   if (program->debug.func)
++      program->debug.func(program->debug.private_data, ACO_COMPILER_DEBUG_LEVEL_ERROR, msg);
++
++   ralloc_free(msg);
+ }
+ 
+ void
+--- a/src/amd/compiler/aco_ir.h
++++ b/src/amd/compiler/aco_ir.h
+@@ -29,7 +29,8 @@
+ 
+ namespace aco {
+ 
+-extern uint64_t debug_flags;
++/* (local) Nothing of what the ACO_DEBUG variable would ask for. */
++constexpr uint64_t debug_flags = 0;
+ 
+ enum {
+    DEBUG_VALIDATE_IR = 0x1,
+@@ -2285,6 +2286,8 @@
+    bool has_color_exports = false;
+    bool is_prolog = false;
+    bool is_epilog = false;
++   bool failed = false;       /* (local) see _aco_err */
++   bool emulated_gpu = false; /* (local) aco_compiler_options::emulated_gpu */
+ 
+    std::vector<ac_shader_debug_info> debug_info;
+ 
+@@ -2442,16 +2445,13 @@
+ void form_hard_clauses(Program* program);
+ unsigned emit_program(Program* program, std::vector<uint32_t>& code,
+                       std::vector<struct aco_symbol>* symbols = NULL, bool append_endpgm = true);
+-/**
+- * Returns true if print_asm can disassemble the given program for the current build/runtime
+- * configuration
+- */
+-bool check_print_asm_support(Program* program);
+-bool print_asm(Program* program, std::vector<uint32_t>& binary, unsigned exec_size, FILE* output);
+-bool validate_ir(Program* program);
+-bool validate_cfg(Program* program);
+-bool validate_ra(Program* program);
+-bool validate_live_vars(Program* program);
++
++/* (local) What aco_validate.cpp has, which only does anything when ACO_DEBUG asks for it. (validate_ra returns whether
++ * something is wrong.) */
++inline bool validate_ir(Program* program) { return true; }
++inline bool validate_cfg(Program* program) { return true; }
++inline bool validate_ra(Program* program) { return false; }
++inline bool validate_live_vars(Program* program) { return true; }
+ 
+ void collect_presched_stats(Program* program);
+ void collect_preasm_stats(Program* program);
+@@ -2475,11 +2475,10 @@
+    print_live_vars = 0x8,
+ };
+ 
+-void aco_print_operand(const Operand* operand, FILE* output, unsigned flags = 0);
+-void aco_print_instr(enum amd_gfx_level gfx_level, const Instruction* instr, FILE* output,
+-                     unsigned flags = 0);
+-void aco_print_program(const Program* program, FILE* output, unsigned flags = 0);
++/* (local) What aco_print_ir.cpp has, which nothing is to be printed with. */
++inline void aco_print_program(const Program* program, FILE* output, unsigned flags = 0) {}
+ 
++/* (local) Has the program be given up as soon as what reported the error returns: nothing aborts. */
+ void _aco_err(Program* program, const char* file, unsigned line, const char* fmt, ...);
+ 
+ #define aco_err(program, ...)      _aco_err(program, __FILE__, __LINE__, __VA_ARGS__)
+--- a/src/amd/compiler/aco_lower_to_hw_instr.cpp
++++ b/src/amd/compiler/aco_lower_to_hw_instr.cpp
+@@ -1525,7 +1525,7 @@
+       assert(op.regClass() == def.regClass());
+       Operand def_as_op = Operand(def.physReg(), def.regClass());
+       Definition op_as_def = Definition(op.physReg(), op.regClass());
+-      if (ctx->program->gfx_level >= GFX9 && def.regClass() == v1) {
++      if (ctx->program->gfx_level >= GFX9 && def.regClass() == v1 && !ctx->program->emulated_gpu) {
+          bld.vop1(aco_opcode::v_swap_b32, def, op_as_def, op, def_as_op);
+       } else if (def.regClass() == v1) {
+          assert(def.physReg().byte() == 0 && op.physReg().byte() == 0);
+--- a/src/amd/compiler/aco_optimizer.cpp
++++ b/src/amd/compiler/aco_optimizer.cpp
+@@ -4,11 +4,11 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "aco_builder.h"
+ #include "aco_ir.h"
+ 
+ #include "util/half_float.h"
+-#include "util/memstream.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -777,6 +777,7 @@
+          info.operands[i].extract[0] = SubdwordSel::dword;
+          continue;
+       } else if (info.opcode == aco_opcode::v_mul_u32_u24 && ctx.program->gfx_level >= GFX10 &&
++                 !ctx.program->emulated_gpu &&
+                  sel.size() == 2 && !sel.sign_extend() &&
+                  !info.operands[!i].extract[0].sign_extend() &&
+                  info.operands[!i].extract[0].size() >= 2 &&
+@@ -3834,6 +3835,9 @@
+    SubdwordSel sel = parse_insert(def_info.mod_instr);
+    assert(sel);
+ 
++   if (ctx.program->emulated_gpu)
++      return false;
++
+    if (!can_use_SDWA(ctx.program->gfx_level, instr, true))
+       return false;
+ 
+@@ -5506,46 +5510,6 @@
+ void
+ validate_opt_ctx(opt_ctx& ctx)
+ {
+-   if (!(debug_flags & DEBUG_VALIDATE_OPT))
+-      return;
+-
+-   Program* program = ctx.program;
+-
+-   bool is_valid = true;
+-   auto check = [&program, &is_valid](bool success, const char* msg,
+-                                      aco::Instruction* instr) -> void
+-   {
+-      if (!success) {
+-         char* out;
+-         size_t outsize;
+-         struct u_memstream mem;
+-         u_memstream_open(&mem, &out, &outsize);
+-         FILE* const memf = u_memstream_get(&mem);
+-
+-         fprintf(memf, "Optimizer: %s: ", msg);
+-         aco_print_instr(program->gfx_level, instr, memf);
+-         u_memstream_close(&mem);
+-
+-         aco_err(program, "%s", out);
+-         free(out);
+-
+-         is_valid = false;
+-      }
+-   };
+-
+-   for (Block& block : program->blocks) {
+-      for (aco_ptr<Instruction>& instr : block.instructions) {
+-         if (!instr)
+-            continue;
+-         for (const Definition& def : instr->definitions) {
+-            check(ctx.info[def.tempId()].parent_instr == instr.get(), "parent_instr incorrect",
+-                  instr.get());
+-         }
+-      }
+-   }
+-   if (!is_valid) {
+-      abort();
+-   }
+ }
+ 
+ void rename_loop_header_phis(opt_ctx& ctx) {
+--- a/src/amd/compiler/aco_shader_info.h
++++ b/src/amd/compiler/aco_shader_info.h
+@@ -151,6 +151,9 @@
+    uint8_t enable_mrt_output_nan_fixup;
+    bool wgp_mode;
+    bool is_opengl;
++   /* (local) No instruction that an emulator of the GPU may lack: s_or_saveexec, v_swap_b32, v_mad_u32_u16, and
++    * those that write a part of a register. */
++   bool emulated_gpu;
+    enum radeon_family family;
+    enum amd_gfx_level gfx_level;
+    uint32_t address32_hi;
+--- a/src/amd/compiler/instruction_selection/aco_isel_helpers.cpp
++++ b/src/amd/compiler/instruction_selection/aco_isel_helpers.cpp
+@@ -10,7 +10,6 @@
+ #include "aco_ir.h"
+ #include "aco_nir_call_attribs.h"
+ 
+-#include "util/memstream.h"
+ 
+ #include <optional>
+ 
+@@ -20,18 +19,13 @@
+ _isel_err(isel_context* ctx, const char* file, unsigned line, const nir_instr* instr,
+           const char* msg)
+ {
+-   char* out;
+-   size_t outsize;
+-   struct u_memstream mem;
+-   u_memstream_open(&mem, &out, &outsize);
+-   FILE* const memf = u_memstream_get(&mem);
+-
+-   fprintf(memf, "%s: ", msg);
+-   nir_print_instr(instr, memf);
+-   u_memstream_close(&mem);
++   const char* name = instr->type == nir_instr_type_intrinsic
++                         ? nir_intrinsic_infos[nir_instr_as_intrinsic(instr)->intrinsic].name
++                      : instr->type == nir_instr_type_alu
++                         ? nir_op_infos[nir_instr_as_alu(instr)->op].name
++                         : "";
+ 
+-   _aco_err(ctx->program, file, line, out);
+-   free(out);
++   _aco_err(ctx->program, file, line, "%s: %s", msg, name);
+ }
+ 
+ void
+--- a/src/amd/compiler/instruction_selection/aco_isel_setup.cpp
++++ b/src/amd/compiler/instruction_selection/aco_isel_setup.cpp
+@@ -742,6 +742,7 @@
+ 
+    init_program(program, Stage{info->hw_stage, sw_stage}, info, options->gfx_level, options->family,
+                 options->wgp_mode, config);
++   program->emulated_gpu = options->emulated_gpu;
+ 
+    isel_context ctx = {};
+    ctx.program = program;
+--- a/src/amd/compiler/instruction_selection/aco_select_nir.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_nir.cpp
+@@ -786,7 +786,7 @@
+    switch (instr->type) {
+    case nir_jump_break: emit_loop_break(ctx); break;
+    case nir_jump_continue: emit_loop_continue(ctx); break;
+-   default: isel_err(&instr->instr, "Unknown NIR jump instr"); abort();
++   default: isel_err(&instr->instr, "Unknown NIR jump instr");
+    }
+ }
+ 
+--- a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+@@ -1315,7 +1315,6 @@
+       bool stored_to_temps = store_output_to_temps(ctx, instr);
+       if (!stored_to_temps) {
+          isel_err(instr->src[1].ssa->parent_instr, "Unimplemented output offset instruction");
+-         abort();
+       }
+    } else {
+       UNREACHABLE("Shader stage not implemented");
+@@ -1424,11 +1423,8 @@
+       op = aco_opcode::tbuffer_load_format_xyzw;
+    }
+ 
+-   /* Abort when suitable opcode wasn't found so we don't compile buggy shaders. */
+-   if (op == aco_opcode::num_opcodes) {
++   if (op == aco_opcode::num_opcodes)
+       aco_err(bld.program, "unsupported bit size for typed buffer load");
+-      abort();
+-   }
+ 
+    aco_ptr<Instruction> mtbuf{create_instruction(op, Format::MTBUF, 3, 1)};
+    mtbuf->operands[0] = Operand(info.resource);
+@@ -5105,8 +5101,6 @@
+    }
+    default:
+       isel_err(&instr->instr, "Unimplemented intrinsic instr");
+-      abort();
+-
+       break;
+    }
+ }
+--- a/src/c11/threads.h
++++ b/src/c11/threads.h
+@@ -33,6 +33,34 @@
+ 
+ #include "c11/time.h"
+ 
++/* The C library may have these functions too, with other types: they are called otherwise here. */
++#define call_once mesa_call_once
++#define cnd_broadcast mesa_cnd_broadcast
++#define cnd_destroy mesa_cnd_destroy
++#define cnd_init mesa_cnd_init
++#define cnd_signal mesa_cnd_signal
++#define cnd_timedwait mesa_cnd_timedwait
++#define cnd_wait mesa_cnd_wait
++#define mtx_destroy mesa_mtx_destroy
++#define mtx_init mesa_mtx_init
++#define mtx_lock mesa_mtx_lock
++#define mtx_timedlock mesa_mtx_timedlock
++#define mtx_trylock mesa_mtx_trylock
++#define mtx_unlock mesa_mtx_unlock
++#define thrd_create mesa_thrd_create
++#define thrd_current mesa_thrd_current
++#define thrd_detach mesa_thrd_detach
++#define thrd_equal mesa_thrd_equal
++#define thrd_exit mesa_thrd_exit
++#define thrd_join mesa_thrd_join
++#define thrd_sleep mesa_thrd_sleep
++#define thrd_yield mesa_thrd_yield
++#define tss_create mesa_tss_create
++#define tss_delete mesa_tss_delete
++#define tss_get mesa_tss_get
++#define tss_set mesa_tss_set
++
++
+ #include <errno.h>
+ #include <limits.h>
+ #include <stdlib.h>
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -4794,16 +4794,9 @@
+    (void)progress;
+    (void)when;
+ }
+-static inline bool
+-should_skip_nir(UNUSED const char *pass_name)
+-{
+-   return false;
+-}
+-static inline bool
+-should_print_nir(UNUSED nir_shader *shader)
+-{
+-   return false;
+-}
++/* (local) Not functions, so that what they would have done, with nir_print.c, is left out without optimization too. */
++#define should_skip_nir(pass_name) false
++#define should_print_nir(shader) false
+ #endif /* NDEBUG */
+ 
+ #define _PASS(pass, nir, do_pass)                                       \
+--- a/src/compiler/nir/nir_builder.c
++++ b/src/compiler/nir/nir_builder.c
+@@ -710,29 +710,3 @@
+    return nir_vec(b, comp, 4);
+ }
+ 
+-nir_def *
+-nir_call_serialized(nir_builder *b, const uint32_t *serialized,
+-                    size_t serialized_size_B, nir_def **args)
+-{
+-   /* Deserialize the NIR. */
+-   void *memctx = ralloc_context(NULL);
+-   struct blob_reader blob;
+-   blob_reader_init(&blob, (const void *)serialized, serialized_size_B);
+-   nir_function *func = nir_deserialize_function(memctx, b->shader->options,
+-                                                 &blob);
+-
+-   /* Validate the arguments, since this won't happen anywhere else */
+-   for (unsigned i = 0; i < func->num_params; ++i) {
+-      assert(func->params[i].num_components == args[i]->num_components);
+-      assert(func->params[i].bit_size == args[i]->bit_size);
+-   }
+-
+-   /* Insert the function at the cursor position */
+-   nir_def *ret = nir_inline_function_impl(b, func->impl, args, NULL);
+-
+-   /* Indices & metadata are completely messed up now */
+-   nir_index_ssa_defs(b->impl);
+-   nir_progress(true, b->impl, nir_metadata_none);
+-   ralloc_free(memctx);
+-   return ret;
+-}
+--- a/src/compiler/nir/nir_builder.h
++++ b/src/compiler/nir/nir_builder.h
+@@ -908,9 +908,10 @@
+       return arr[start];
+    } else {
+       unsigned mid = start + (end - start) / 2;
+-      return nir_bcsel(b, nir_ilt_imm(b, idx, mid),
+-                       _nir_select_from_array_helper(b, arr, idx, start, mid),
+-                       _nir_select_from_array_helper(b, arr, idx, mid, end));
++      /* (the order in which a compiler evaluates arguments is its own, and it is the order of the instructions) */
++      nir_def *hi = _nir_select_from_array_helper(b, arr, idx, mid, end);
++      nir_def *lo = _nir_select_from_array_helper(b, arr, idx, start, mid);
++      return nir_bcsel(b, nir_ilt_imm(b, idx, mid), lo, hi);
+    }
+ }
+ 
+@@ -2024,8 +2025,8 @@
+ static inline void
+ nir_copy_var(nir_builder *build, nir_variable *dest, nir_variable *src)
+ {
+-   nir_copy_deref(build, nir_build_deref_var(build, dest),
+-                  nir_build_deref_var(build, src));
++   nir_deref_instr *src_deref = nir_build_deref_var(build, src);
++   nir_copy_deref(build, nir_build_deref_var(build, dest), src_deref);
+ }
+ 
+ static inline nir_def *
+@@ -2262,8 +2263,8 @@
+ static inline nir_def *
+ nir_mask(nir_builder *b, nir_def *bits, unsigned dst_bit_size)
+ {
+-   return nir_ushr(b, nir_imm_intN_t(b, -1, dst_bit_size),
+-                   nir_isub_imm(b, dst_bit_size, nir_u2u32(b, bits)));
++   nir_def *shift = nir_isub_imm(b, dst_bit_size, nir_u2u32(b, bits));
++   return nir_ushr(b, nir_imm_intN_t(b, -1, dst_bit_size), shift);
+ }
+ 
+ static inline nir_def *
+--- a/src/compiler/nir/nir_builtin_builder.c
++++ b/src/compiler/nir/nir_builtin_builder.c
+@@ -34,10 +34,13 @@
+    unsigned yzx[3] = { 1, 2, 0 };
+    unsigned zxy[3] = { 2, 0, 1 };
+ 
+-   return nir_ffma(b, nir_swizzle(b, x, yzx, 3),
+-                   nir_swizzle(b, y, zxy, 3),
+-                   nir_fneg(b, nir_fmul(b, nir_swizzle(b, x, zxy, 3),
+-                                        nir_swizzle(b, y, yzx, 3))));
++   /* (the order in which a compiler evaluates arguments is its own, and it is the order of the instructions) */
++   nir_def *y_yzx = nir_swizzle(b, y, yzx, 3);
++   nir_def *x_zxy = nir_swizzle(b, x, zxy, 3);
++   nir_def *neg = nir_fneg(b, nir_fmul(b, x_zxy, y_yzx));
++   nir_def *y_zxy = nir_swizzle(b, y, zxy, 3);
++   nir_def *x_yzx = nir_swizzle(b, x, yzx, 3);
++   return nir_ffma(b, x_yzx, y_zxy, neg);
+ }
+ 
+ nir_def *
+@@ -89,16 +92,12 @@
+    }
+ 
+    /* beware of: +/-0.0 - 1 == NaN */
+-   nir_def *xn =
+-      nir_bcsel(b,
+-                condzero,
+-                nir_imm_intN_t(b, sign_mask | min_abs, x->bit_size),
+-                nir_isub(b, x, one));
++   nir_def *xn = nir_isub(b, x, one);
++   xn = nir_bcsel(b, condzero, nir_imm_intN_t(b, sign_mask | min_abs, x->bit_size), xn);
+ 
+    /* beware of -0.0 + 1 == -0x1p-149 */
+-   nir_def *xp = nir_bcsel(b, condzero,
+-                           nir_imm_intN_t(b, min_abs, x->bit_size),
+-                           nir_iadd(b, x, one));
++   nir_def *xp = nir_iadd(b, x, one);
++   xp = nir_bcsel(b, condzero, nir_imm_intN_t(b, min_abs, x->bit_size), xp);
+ 
+    /* nextafter can be implemented by just +/- 1 on the int value */
+    nir_def *res =
+@@ -136,9 +135,8 @@
+    nir_def *f3 = nir_imm_floatN_t(b, 3.0, x->bit_size);
+ 
+    /* t = clamp((x - edge0) / (edge1 - edge0), 0, 1) */
+-   nir_def *t =
+-      nir_fsat(b, nir_fdiv(b, nir_fsub(b, x, edge0),
+-                           nir_fsub(b, edge1, edge0)));
++   nir_def *range = nir_fsub(b, edge1, edge0);
++   nir_def *t = nir_fsat(b, nir_fdiv(b, nir_fsub(b, x, edge0), range));
+ 
+    /* result = t * t * (3 - 2 * t) */
+    return nir_fmul(b, t, nir_fmul(b, t, nir_a_minus_bc(b, f3, f2, t)));
+@@ -250,8 +248,8 @@
+    nir_def *scale = nir_bcsel(b, nir_fge_imm(b, nir_fabs(b, t), huge_val),
+                               nir_imm_floatN_t(b, 0.25, bit_size), one);
+    nir_def *rcp_scaled_t = nir_frcp(b, nir_fmul(b, t, scale));
+-   nir_def *abs_s_over_t = nir_fmul(b, nir_fabs(b, nir_fmul(b, s, scale)),
+-                                    nir_fabs(b, rcp_scaled_t));
++   nir_def *abs_rcp_scaled_t = nir_fabs(b, rcp_scaled_t);
++   nir_def *abs_s_over_t = nir_fmul(b, nir_fabs(b, nir_fmul(b, s, scale)), abs_rcp_scaled_t);
+ 
+    /* For |x| = |y| assume tan = 1 even if infinite (i.e. pretend momentarily
+     * that ∞/∞ = 1) in order to comply with the rather artificial rules
+@@ -270,14 +268,15 @@
+     * at (0,0), so we take that license (i.e. pretend that 0/0 = 1 here as
+     * well).
+     */
+-   nir_def *tan = nir_bcsel(b, nir_feq(b, nir_fabs(b, x), nir_fabs(b, y)),
++   nir_def *abs_y = nir_fabs(b, y);
++   nir_def *tan = nir_bcsel(b, nir_feq(b, nir_fabs(b, x), abs_y),
+                             one, abs_s_over_t);
+ 
+    /* Calculate the arctangent and fix up the result if we had flipped the
+     * coordinate system.
+     */
+-   nir_def *arc =
+-      nir_ffma_imm1(b, nir_b2fN(b, flip, bit_size), M_PI_2, nir_atan(b, tan));
++   nir_def *atan = nir_atan(b, tan);
++   nir_def *arc = nir_ffma_imm1(b, nir_b2fN(b, flip, bit_size), M_PI_2, atan);
+ 
+    /* Rather convoluted calculation of the sign of the result.  When x < 0 we
+     * cannot use fsign because we need to be able to distinguish between
+@@ -288,8 +287,8 @@
+     * continuous along the whole positive y = 0 half-line, so it won't affect
+     * the result significantly.
+     */
+-   return nir_bcsel(b, nir_flt(b, nir_fmin(b, y, rcp_scaled_t), zero),
+-                    nir_fneg(b, arc), arc);
++   nir_def *neg_arc = nir_fneg(b, arc);
++   return nir_bcsel(b, nir_flt(b, nir_fmin(b, y, rcp_scaled_t), zero), neg_arc, arc);
+ }
+ 
+ nir_def *
+--- a/src/compiler/nir/nir_builtin_builder.h
++++ b/src/compiler/nir/nir_builtin_builder.h
+@@ -71,7 +71,8 @@
+ static inline nir_def *
+ nir_nan_check2(nir_builder *b, nir_def *x, nir_def *y, nir_def *res)
+ {
+-   return nir_bcsel(b, nir_fisnan(b, x), x, nir_bcsel(b, nir_fisnan(b, y), y, res));
++   res = nir_bcsel(b, nir_fisnan(b, y), y, res);
++   return nir_bcsel(b, nir_fisnan(b, x), x, res);
+ }
+ 
+ static inline nir_def *
+@@ -138,7 +139,8 @@
+ static inline nir_def *
+ nir_bitselect(nir_builder *b, nir_def *x, nir_def *y, nir_def *s)
+ {
+-   return nir_ior(b, nir_iand(b, nir_inot(b, s), x), nir_iand(b, s, y));
++   y = nir_iand(b, s, y);
++   return nir_ior(b, nir_iand(b, nir_inot(b, s), x), y);
+ }
+ 
+ static inline nir_def *
+@@ -149,7 +151,8 @@
+        * integerless backends don't care.
+        */
+       nir_def *abs = nir_fabs(b, x);
+-      return nir_bcsel(b, nir_flt_imm(b, y, 0.0), nir_fneg(b, abs), abs);
++      nir_def *neg = nir_fneg(b, abs);
++      return nir_bcsel(b, nir_flt_imm(b, y, 0.0), neg, abs);
+    } else {
+       uint64_t masks = 1ull << (x->bit_size - 1);
+       uint64_t maskv = ~masks;
+@@ -157,7 +160,8 @@
+       nir_def *s = nir_imm_intN_t(b, masks, x->bit_size);
+       nir_def *v = nir_imm_intN_t(b, maskv, x->bit_size);
+ 
+-      return nir_ior(b, nir_iand(b, x, v), nir_iand(b, y, s));
++      y = nir_iand(b, y, s);
++      return nir_ior(b, nir_iand(b, x, v), y);
+    }
+ }
+ 
+@@ -253,7 +257,9 @@
+ static inline nir_def *
+ nir_ftan(nir_builder *b, nir_def *x)
+ {
+-   return nir_fdiv(b, nir_fsin(b, x), nir_fcos(b, x));
++   /* (the order in which a compiler evaluates arguments is its own, and it is the order of the instructions) */
++   nir_def *cos = nir_fcos(b, x);
++   return nir_fdiv(b, nir_fsin(b, x), cos);
+ }
+ 
+ static inline nir_def *
+@@ -271,9 +277,8 @@
+ {
+    nir_def *cond = nir_ieq_imm(b, a, 0);
+ 
+-   return nir_bcsel(b, cond,
+-                    nir_imm_intN_t(b, a->bit_size, a->bit_size),
+-                    nir_u2uN(b, nir_find_lsb(b, a), a->bit_size));
++   nir_def *lsb = nir_u2uN(b, nir_find_lsb(b, a), a->bit_size);
++   return nir_bcsel(b, cond, nir_imm_intN_t(b, a->bit_size, a->bit_size), lsb);
+ }
+ 
+ #ifdef __cplusplus
+--- a/src/compiler/nir/nir_format_convert.h
++++ b/src/compiler/nir/nir_format_convert.h
+@@ -45,10 +45,9 @@
+ static inline nir_def *
+ nir_shift(nir_builder *b, nir_def *value, nir_def *left_shift)
+ {
+-   return nir_bcsel(b,
+-                    nir_ige_imm(b, left_shift, 0),
+-                    nir_ishl(b, value, left_shift),
+-                    nir_ushr(b, value, nir_ineg(b, left_shift)));
++   nir_def *right = nir_ushr(b, value, nir_ineg(b, left_shift));
++   nir_def *left = nir_ishl(b, value, left_shift);
++   return nir_bcsel(b, nir_ige_imm(b, left_shift, 0), left, right);
+ }
+ 
+ static inline nir_def *
+--- a/src/compiler/nir/nir_lower_alu_width.c
++++ b/src/compiler/nir/nir_lower_alu_width.c
+@@ -263,8 +263,9 @@
+          return NULL;
+ 
+       nir_def *src_vec2 = nir_ssa_for_alu_src(b, alu, 0);
+-      return nir_pack_half_2x16_split(b, nir_channel(b, src_vec2, 0),
+-                                      nir_channel(b, src_vec2, 1));
++      /* (the order in which a compiler evaluates arguments is its own, and it is the order of the instructions) */
++      nir_def *y = nir_channel(b, src_vec2, 1);
++      return nir_pack_half_2x16_split(b, nir_channel(b, src_vec2, 0), y);
+    }
+ 
+    case nir_op_unpack_unorm_4x8:
+@@ -284,9 +285,8 @@
+          return NULL;
+ 
+       nir_def *packed = nir_ssa_for_alu_src(b, alu, 0);
+-      return nir_vec2(b,
+-                      nir_unpack_half_2x16_split_x(b, packed),
+-                      nir_unpack_half_2x16_split_y(b, packed));
++      nir_def *y = nir_unpack_half_2x16_split_y(b, packed);
++      return nir_vec2(b, nir_unpack_half_2x16_split_x(b, packed), y);
+    }
+ 
+    case nir_op_pack_uvec2_to_uint: {
+@@ -323,21 +323,26 @@
+          nir_def *sum[4];
+          for (unsigned i = 0; i < 3; i++) {
+             int dest = reverse_order ? 3 - i : i;
+-            sum[dest] = nir_fmul(b, nir_channel(b, src0_vec, i),
+-                                 nir_channel(b, src1_vec, i));
++            nir_def *src1 = nir_channel(b, src1_vec, i);
++            sum[dest] = nir_fmul(b, nir_channel(b, src0_vec, i), src1);
+          }
+          sum[reverse_order ? 0 : 3] = nir_channel(b, src1_vec, 3);
+ 
+          return nir_fadd(b, nir_fadd(b, nir_fadd(b, sum[0], sum[1]), sum[2]), sum[3]);
+       } else if (reverse_order) {
+          nir_def *sum = nir_channel(b, src1_vec, 3);
+-         for (int i = 2; i >= 0; i--)
+-            sum = nir_ffma(b, nir_channel(b, src0_vec, i), nir_channel(b, src1_vec, i), sum);
++         for (int i = 2; i >= 0; i--) {
++            nir_def *src1 = nir_channel(b, src1_vec, i);
++            sum = nir_ffma(b, nir_channel(b, src0_vec, i), src1, sum);
++         }
+          return sum;
+       } else {
+-         nir_def *sum = nir_fmul(b, nir_channel(b, src0_vec, 0), nir_channel(b, src1_vec, 0));
+-         sum = nir_ffma(b, nir_channel(b, src0_vec, 1), nir_channel(b, src1_vec, 1), sum);
+-         sum = nir_ffma(b, nir_channel(b, src0_vec, 2), nir_channel(b, src1_vec, 2), sum);
++         nir_def *src1 = nir_channel(b, src1_vec, 0);
++         nir_def *sum = nir_fmul(b, nir_channel(b, src0_vec, 0), src1);
++         src1 = nir_channel(b, src1_vec, 1);
++         sum = nir_ffma(b, nir_channel(b, src0_vec, 1), src1, sum);
++         src1 = nir_channel(b, src1_vec, 2);
++         sum = nir_ffma(b, nir_channel(b, src0_vec, 2), src1, sum);
+          return nir_fadd(b, sum, nir_channel(b, src1_vec, 3));
+       }
+    }
+@@ -347,8 +352,8 @@
+          return NULL;
+ 
+       nir_def *src_vec2 = nir_ssa_for_alu_src(b, alu, 0);
+-      return nir_pack_64_2x32_split(b, nir_channel(b, src_vec2, 0),
+-                                    nir_channel(b, src_vec2, 1));
++      nir_def *y = nir_channel(b, src_vec2, 1);
++      return nir_pack_64_2x32_split(b, nir_channel(b, src_vec2, 0), y);
+    }
+    case nir_op_pack_64_4x16: {
+       if (!b->shader->options->lower_pack_64_4x16)
+@@ -367,8 +372,8 @@
+          return NULL;
+ 
+       nir_def *src_vec2 = nir_ssa_for_alu_src(b, alu, 0);
+-      return nir_pack_32_2x16_split(b, nir_channel(b, src_vec2, 0),
+-                                    nir_channel(b, src_vec2, 1));
++      nir_def *y = nir_channel(b, src_vec2, 1);
++      return nir_pack_32_2x16_split(b, nir_channel(b, src_vec2, 0), y);
+    }
+    case nir_op_unpack_64_2x32:
+    case nir_op_unpack_64_4x16:
+--- a/src/compiler/nir/nir_lower_mediump.c
++++ b/src/compiler/nir/nir_lower_mediump.c
+@@ -239,7 +239,6 @@
+                   deref->type = glsl_get_struct_field(nir_deref_instr_parent(deref)->type, deref->strct.index);
+                   break;
+                default:
+-                  nir_print_instr(instr, stderr);
+                   UNREACHABLE("unsupported deref type");
+                }
+             }
+--- a/src/compiler/nir/nir_opt_undef.c
++++ b/src/compiler/nir/nir_opt_undef.c
+@@ -22,7 +22,6 @@
+  */
+ 
+ #include <math.h>
+-#include "util/mesa-blake3.h"
+ #include "nir.h"
+ #include "nir_builder.h"
+ 
+@@ -300,35 +299,6 @@
+ {
+    struct undef_options options = { 0 };
+ 
+-   /* Disallow the undef->NaN transformation only for those shaders where
+-    * it's known to break rendering. These are shader source BLAKE3s printed by
+-    * nir_print_shader().
+-    */
+-   uint32_t shader_blake3s[][BLAKE3_OUT_LEN32] = {
+-      /* gputest/gimark */
+-      { 0x582c214b, 0x25478275, 0xc9a835d2, 0x95c9b643, 0x69deae47, 0x213c7427, 0xa9da66a5, 0xac254ed2 },
+-
+-      /* Viewperf13/CATIA_car_01 */
+-      { 0x880dfa0f, 0x60e32201, 0xe3a89f59, 0xb1cc6f07, 0xcdbebe66, 0x20122aec, 0x83450d4e, 0x8f42843d }, /* Taillights */
+-      { 0x624e53bb, 0x8eb635ba, 0xb1e4ed9b, 0x651b0fec, 0x86fcf79a, 0xde0863fb, 0x09ce80c1, 0xd972e40f }, /* Grill */
+-      { 0x01a8db39, 0xfa175175, 0x621f7302, 0xfcde9177, 0x72d873bf, 0x048d38c1, 0xe669d2de, 0xaa6584af }, /* Headlights */
+-      { 0x32029770, 0xab295b41, 0x3f1daf07, 0x9dd9153e, 0xd598be73, 0xe555b2f3, 0x6e087eaf, 0x084d329c }, /* Rims */
+-
+-      /* Viewperf13/CATIA_car_04 */
+-      { 0x55207b90, 0x08fa2f8f, 0x9db62464, 0xadba6570, 0xb6d5d962, 0xf434bff5, 0x46a34d64, 0x021bfb45 }, /* Headlights */
+-      { 0x83fbdd6a, 0x231b027e, 0x6f142248, 0x2b3045de, 0xd2a4f460, 0x59dfb8d8, 0x6dbc00f9, 0xcca13143 }, /* Rims */
+-      { 0x88ed3a0a, 0xf128d384, 0x8161fdac, 0xd10cb257, 0x5e63db2d, 0x56798b6f, 0x881e81ee, 0xa4e937d4 }, /* Tires */
+-      { 0xbf84697c, 0x3bc75bb6, 0x9d012175, 0x2dd90bcf, 0x0562f0ed, 0x5aa80e62, 0xb5793ae3, 0x9127bcab }, /* Windows */
+-      { 0x47a3eb4b, 0x136f676d, 0x94045ed3, 0x57b00972, 0x8cda7550, 0x88327fda, 0x37f7cf37, 0x66db05e3 }, /* Body */
+-   };
+-
+-   for (unsigned i = 0; i < ARRAY_SIZE(shader_blake3s); i++) {
+-      if (_mesa_printed_blake3_equal(shader->info.source_blake3, shader_blake3s[i])) {
+-         options.disallow_undef_to_nan = true;
+-         break;
+-      }
+-   }
+-
+    if (shader->info.use_legacy_math_rules)
+       options.disallow_undef_to_nan = true;
+ 
+--- a/src/compiler/nir/nir_use_dominance.c
++++ b/src/compiler/nir/nir_use_dominance.c
+@@ -333,58 +333,3 @@
+ 
+    return parent == child;
+ }
+-
+-static void
+-print_instr(struct nir_use_dom_node *node)
+-{
+-   if (!node)
+-      printf("NULL - bug");
+-   else if (node->index == 0)
+-      printf("dummy_root");
+-   else
+-      nir_print_instr(node->instr, stdout);
+-}
+-
+-void
+-nir_print_use_dominators(struct nir_use_dominance_state *state,
+-                         nir_instr **instructions, unsigned num_instructions)
+-{
+-   for (unsigned i = 0; i < num_instructions; i++) {
+-      printf("Input idom(\"");
+-      nir_print_instr(instructions[i], stdout);
+-      printf("\") = \"");
+-      print_instr(get_imm_dom(state, get_node(state, instructions[i])));
+-      printf("\"\n");
+-   }
+-   puts("");
+-
+-   nir_foreach_block(block, state->impl) {
+-      nir_foreach_instr(instr, block) {
+-         printf("idom(\"");
+-         nir_print_instr(instr, stdout);
+-         printf("\") = \"");
+-         print_instr(get_imm_dom(state, get_node(state, instr)));
+-         printf("\"\n");
+-      }
+-   }
+-   puts("");
+-
+-   for (unsigned i = 0; i < num_instructions; i++) {
+-      for (unsigned j = i + 1; j < num_instructions; j++) {
+-         printf("LCA input 1: ");
+-         nir_print_instr(instructions[i], stdout);
+-         printf("\nLCA input 2: ");
+-         nir_print_instr(instructions[j], stdout);
+-         puts("");
+-         nir_instr *lca =
+-            nir_use_dominance_lca(state, instructions[i], instructions[j]);
+-
+-         if (lca) {
+-            printf("2 inputs have a common post-dominator: ");
+-            nir_print_instr(lca, stdout);
+-            printf("\n");
+-         }
+-         puts("");
+-      }
+-   }
+-}
+--- a/src/compiler/spirv/nir_spirv.h
++++ b/src/compiler/spirv/nir_spirv.h
+@@ -24,7 +24,6 @@
+ #ifndef _NIR_SPIRV_H_
+ #define _NIR_SPIRV_H_
+ 
+-#include "util/disk_cache.h"
+ #include "compiler/nir/nir_defines.h"
+ #include "compiler/shader_info.h"
+ 
+@@ -151,6 +150,14 @@
+ 
+    /* If GroupNonUniform capability is used, set this api subgroup size. */
+    uint8_t group_non_uniform_subgroup_size;
++
++   /* (local) The code reads the specialization constants when it runs, as who compiles it does not know what they will
++    * be, from the uniform buffer that is the first binding of the set, with a word for each constant, the word of a
++    * constant being at four times its id. What has to be known when the code is compiled (the size of an array, say) is
++    * still the value that the constant has in the module.
++    */
++   bool runtime_spec_constants;
++   uint32_t runtime_spec_constant_set;
+ };
+ 
+ enum spirv_verify_result {
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -219,34 +219,6 @@
+    .WorkgroupMemoryExplicitLayout16BitAccessKHR = true,
+ };
+ 
+-uint32_t mesa_spirv_debug = 0;
+-
+-static const struct debug_named_value mesa_spirv_debug_control[] = {
+-   { "structured", MESA_SPIRV_DEBUG_STRUCTURED,
+-     "Print information of the SPIR-V structured control flow parsing" },
+-   { "values", MESA_SPIRV_DEBUG_VALUES,
+-     "Print information of the SPIR-V values" },
+-   { "asm", MESA_SPIRV_DEBUG_ASM, "Print the SPIR-V assembly" },
+-   { "color", MESA_SPIRV_DEBUG_COLOR, "Debug in color, if available" },
+-   DEBUG_NAMED_VALUE_END,
+-};
+-
+-DEBUG_GET_ONCE_FLAGS_OPTION(mesa_spirv_debug, "MESA_SPIRV_DEBUG", mesa_spirv_debug_control, 0)
+-
+-/* DO NOT CALL THIS FUNCTION DIRECTLY. Use mesa_spirv_debug_init() instead */
+-static void
+-initialize_mesa_spirv_debug(void)
+-{
+-   mesa_spirv_debug = debug_get_option_mesa_spirv_debug();
+-}
+-
+-static void
+-mesa_spirv_debug_init(void)
+-{
+-   static once_flag initialized_debug_flag = ONCE_FLAG_INIT;
+-   call_once(&initialized_debug_flag, initialize_mesa_spirv_debug);
+-}
+-
+ #ifndef NDEBUG
+ static enum nir_spirv_debug_level
+ vtn_default_log_level(void)
+@@ -342,26 +314,6 @@
+    ralloc_free(msg);
+ }
+ 
+-static void
+-vtn_dump_shader(struct vtn_builder *b, const char *path, const char *name)
+-{
+-   char filename[PATH_MAX];
+-   const char* stage_ext = _mesa_shader_stage_to_file_ext(b->entry_point_stage);
+-   int len = snprintf(filename, sizeof(filename), "%s/0x%s.%s",
+-                      path, name, stage_ext);
+-   if (len < 0 || len >= sizeof(filename))
+-      return;
+-
+-   FILE *f = fopen(filename, "wb");
+-   if (f == NULL)
+-      return;
+-
+-   fwrite(b->spirv, sizeof(*b->spirv), b->spirv_word_count, f);
+-   fclose(f);
+-
+-   vtn_info("SPIR-V shader dumped to %s", filename);
+-}
+-
+ void
+ _vtn_warn(struct vtn_builder *b, const char *file, unsigned line,
+           const char *fmt, ...)
+@@ -392,18 +344,11 @@
+ {
+    va_list args;
+ 
+-   if (MESA_SPIRV_DEBUG(VALUES))
+-      vtn_dump_values(b, stderr);
+-
+    va_start(args, fmt);
+    vtn_log_err(b, NIR_SPIRV_DEBUG_LEVEL_ERROR, "SPIR-V parsing FAILED:\n",
+                file, line, fmt, args);
+    va_end(args);
+ 
+-   const char *dump_path = secure_getenv("MESA_SPIRV_FAIL_DUMP_PATH");
+-   if (dump_path)
+-      vtn_dump_shader(b, dump_path, "fail");
+-
+ #ifndef NDEBUG
+    if (!b->options->skip_os_break_in_debug_build)
+       os_break();
+@@ -559,6 +504,64 @@
+    return val;
+ }
+ 
++static void
++spec_id_decoration_cb(UNUSED struct vtn_builder *b, UNUSED struct vtn_value *val,
++                      UNUSED int member, const struct vtn_decoration *dec, void *data)
++{
++   if (dec->decoration == SpvDecorationSpecId)
++      *(int *)data = dec->operands[0];
++}
++
++static struct vtn_ssa_value *
++vtn_runtime_spec_ssa(struct vtn_builder *b, struct vtn_value *val)
++{
++   const uint32_t *w = val->spec_words;
++   const struct glsl_type *type = val->type->type;
++   struct vtn_ssa_value *ssa = vtn_create_ssa_value(b, type);
++
++   if ((w[0] & SpvOpCodeMask) == SpvOpSpecConstantOp) {
++      SpvOp opcode = w[3];
++      nir_def *src[4] = {NULL, NULL, NULL, NULL};
++      vtn_assert(val->spec_count <= 8);
++      for (unsigned i = 0; i < val->spec_count - 4; i++)
++         src[i] = vtn_get_nir_ssa(b, w[4 + i]);
++
++      const struct glsl_type *src_type = type;
++      if (opcode == SpvOpSConvert || opcode == SpvOpFConvert || opcode == SpvOpUConvert)
++         src_type = vtn_get_value_type(b, w[4])->type;
++
++      bool swap, exact;
++      nir_op op = vtn_nir_alu_op_for_spirv_opcode(b, opcode, &swap, &exact, src_type, type);
++      if (swap) {
++         nir_def *first = src[0];
++         src[0] = src[1];
++         src[1] = first;
++      }
++      if (op == nir_op_ishl || op == nir_op_ishr || op == nir_op_ushr)
++         src[1] = nir_u2u32(&b->nb, src[1]);
++      ssa->def = nir_build_alu(&b->nb, op, src[0], src[1], src[2], src[3]);
++      return ssa;
++   }
++
++   int id = -1;
++   vtn_foreach_decoration(b, val, spec_id_decoration_cb, &id);
++   vtn_assert(id >= 0);
++
++   nir_address_format format = b->options->ubo_addr_format;
++   unsigned components = nir_address_format_num_components(format);
++   unsigned bits = nir_address_format_bit_size(format);
++   /* (6 is VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER.) */
++   nir_def *index = nir_vulkan_resource_index(&b->nb, components, bits, nir_imm_int(&b->nb, 0),
++                                              .desc_set = b->options->runtime_spec_constant_set, .binding = 0, .desc_type = 6);
++   nir_def *descriptor = nir_load_vulkan_descriptor(&b->nb, components, bits, index, .desc_type = 6);
++   nir_deref_instr *words = nir_build_deref_cast(&b->nb, descriptor, nir_var_mem_ubo, glsl_uint_type(), 4);
++   nir_deref_instr *word = nir_build_deref_ptr_as_array(&b->nb, words, nir_imm_intN_t(&b->nb, id, words->def.bit_size));
++   nir_def *value = nir_load_deref(&b->nb, word);
++
++   ssa->def = glsl_type_is_boolean(type) ? nir_ine_imm(&b->nb, value, 0) : value;
++   return ssa;
++}
++
+ struct vtn_ssa_value *
+ vtn_ssa_value(struct vtn_builder *b, uint32_t value_id)
+ {
+@@ -568,6 +571,8 @@
+       return vtn_undef_ssa_value(b, val->type->type);
+ 
+    case vtn_value_type_constant:
++      if (val->is_runtime_spec && b->nb.impl)
++         return vtn_runtime_spec_ssa(b, val);
+       return vtn_const_ssa_value(b, val->constant, val->type->type);
+ 
+    case vtn_value_type_ssa:
+@@ -2966,6 +2971,40 @@
+       vtn_fail_with_opcode("Unhandled opcode", opcode);
+    }
+ 
++   /* (local) Which constants the code reads when it runs. */
++   if (b->options->runtime_spec_constants) {
++      bool runtime = false;
++      switch (opcode) {
++      case SpvOpSpecConstantTrue:
++      case SpvOpSpecConstantFalse:
++      case SpvOpSpecConstant: {
++         int id = -1;
++         vtn_foreach_decoration(b, val, spec_id_decoration_cb, &id);
++         runtime = id >= 0 && (glsl_type_is_boolean(val->type->type) ||
++                               (glsl_type_is_scalar(val->type->type) && glsl_get_bit_size(val->type->type) == 32));
++         break;
++      }
++      case SpvOpSpecConstantOp:
++         /* (of what is worked out of constants, what one instruction that
++          * takes values and nothing else works out.) */
++         if (w[3] != SpvOpBitcast && w[3] != SpvOpVectorShuffle && w[3] != SpvOpCompositeExtract &&
++             w[3] != SpvOpCompositeInsert && count <= 8 && glsl_type_is_vector_or_scalar(val->type->type)) {
++            for (unsigned i = 4; i < count; i++) {
++               struct vtn_value *operand = vtn_untyped_value(b, w[i]);
++               runtime = runtime || (operand->value_type == vtn_value_type_constant && operand->is_runtime_spec);
++            }
++         }
++         break;
++      default:
++         break;
++      }
++      if (runtime) {
++         val->is_runtime_spec = true;
++         val->spec_words = w;
++         val->spec_count = count;
++      }
++   }
++
+    /* Now that we have the value, update the workgroup size if needed */
+    if (mesa_shader_stage_uses_workgroup(b->entry_point_stage))
+       vtn_foreach_decoration(b, val, handle_workgroup_size_decoration_cb,
+@@ -7277,11 +7316,6 @@
+              const nir_shader_compiler_options *nir_options)
+ 
+ {
+-   mesa_spirv_debug_init();
+-
+-   if (MESA_SPIRV_DEBUG(ASM))
+-      spirv_print_asm(stderr, words, word_count);
+-
+    const uint32_t *word_end = words + word_count;
+ 
+    struct vtn_builder *b = vtn_create_builder(words, word_count,
+@@ -7301,77 +7335,6 @@
+    b->shader->info.float_controls_execution_mode = options->float_controls_execution_mode;
+    b->shader->info.cs.shader_index = options->shader_index;
+    b->shader->has_debug_info = options->debug_info;
+-   _mesa_blake3_compute(words, word_count * sizeof(uint32_t), b->shader->info.source_blake3);
+-
+-   const char *dump_path = secure_getenv("MESA_SPIRV_DUMP_PATH");
+-   if (dump_path) {
+-      char blake3_str[BLAKE3_HEX_LEN];
+-      _mesa_blake3_format(blake3_str, b->shader->info.source_blake3);
+-      vtn_dump_shader(b, dump_path, blake3_str);
+-   }
+-
+-   const char *read_path = secure_getenv("MESA_SPIRV_READ_PATH");
+-   if (read_path) {
+-      char blake3_str[BLAKE3_HEX_LEN];
+-      _mesa_blake3_format(blake3_str, b->shader->info.source_blake3);
+-
+-      char filename[PATH_MAX];
+-      const char *stage_ext = _mesa_shader_stage_to_file_ext(stage);
+-      int len = snprintf(filename, sizeof(filename), "%s/0x%s.%s",
+-                         read_path, blake3_str, stage_ext);
+-
+-      if (len < 0 || len >= sizeof(filename)) {
+-         vtn_err("Invalid replacement SPIR-V shader file path length: %s/%s.%s",
+-                 read_path, blake3_str, stage_ext);
+-         goto no_shader_replace;
+-      }
+-
+-      FILE *f = fopen(filename, "rb");
+-      if (f == NULL) {
+-         vtn_info("Replacement SPIR-V shader file %s not found.", filename);
+-         goto no_shader_replace;
+-      }
+-
+-      size_t replacement_size = 0;
+-      fseek(f, 0, SEEK_END);
+-      replacement_size = ftell(f);
+-      if (replacement_size == 0) {
+-         vtn_info("Replacement SPIR-V shader file %s is empty.", filename);
+-         goto no_shader_replace;
+-      }
+-
+-      uint32_t *replacement_words = malloc(replacement_size);
+-      if (replacement_words == NULL) {
+-         vtn_err("Failed to allocate memory for replacement SPIR-V shader %s", filename);
+-         goto no_shader_replace;
+-      }
+-
+-      fseek(f, 0, SEEK_SET);
+-      if (fread((void *)replacement_words, 1, replacement_size, f) != replacement_size) {
+-         vtn_err("Failed to read replacement SPIR-V shader file %s", filename);
+-         free((void *)replacement_words);
+-         fclose(f);
+-         goto no_shader_replace;
+-      }
+-
+-      fclose(f);
+-
+-      vtn_info("Replacing shader 0x%s with contents of %s", blake3_str, filename);
+-
+-      // re-generate with the replacement SPIR-V
+-      ralloc_free(b->shader);
+-      ralloc_free(b);
+-      nir_shader* result = spirv_to_nir(replacement_words, replacement_size / sizeof(uint32_t),
+-                                        spec, num_spec,
+-                                        stage, entry_point_name, options,
+-                                        nir_options);
+-
+-      free((void *)replacement_words);
+-      return result;
+-
+-      // default (empty) path if shader replacement fails
+-      no_shader_replace: ;
+-   }
+ 
+    /* Skip the SPIR-V header, handled at vtn_create_builder */
+    words+= 5;
+@@ -7480,10 +7443,6 @@
+       entry_point->is_entrypoint = true;
+    }
+ 
+-   if (MESA_SPIRV_DEBUG(VALUES)) {
+-      vtn_dump_values(b, stdout);
+-   }
+-
+    /* structurize the CFG */
+    nir_lower_goto_ifs(b->shader);
+ 
+@@ -7623,69 +7582,3 @@
+ 
+    return 0;
+ }
+-
+-void
+-vtn_print_value(struct vtn_builder *b, struct vtn_value *val, FILE *f)
+-{
+-   fprintf(f, "%s", vtn_value_type_to_string(val->value_type));
+-   switch (val->value_type) {
+-   case vtn_value_type_ssa: {
+-      struct vtn_ssa_value *ssa = val->ssa;
+-      fprintf(f,  " glsl_type=%s", glsl_get_type_name(ssa->type));
+-      break;
+-   }
+-
+-   case vtn_value_type_constant: {
+-      fprintf(f, " type=%d", vtn_id_for_type(b, val->type));
+-      if (val->is_null_constant)
+-         fprintf(f, " null");
+-      else if (val->is_undef_constant)
+-         fprintf(f, " undef");
+-      break;
+-   }
+-
+-   case vtn_value_type_pointer: {
+-      struct vtn_pointer *pointer = val->pointer;
+-      fprintf(f, " ptr_type=%u", vtn_id_for_type(b, pointer->type));
+-      fprintf(f, " (pointed-)type=%u", vtn_id_for_type(b, val->pointer->type->pointed));
+-
+-      if (pointer->deref) {
+-         fprintf(f, "\n           NIR: ");
+-         nir_print_instr(&pointer->deref->instr, f);
+-      }
+-      break;
+-   }
+-
+-   case vtn_value_type_type: {
+-      struct vtn_type *type = val->type;
+-      fprintf(f, " %s", vtn_base_type_to_string(type->base_type));
+-      switch (type->base_type) {
+-      case vtn_base_type_pointer:
+-         fprintf(f, " deref=%d", vtn_id_for_type(b, type->pointed));
+-         fprintf(f, " %s", spirv_storageclass_to_string(val->type->storage_class));
+-         break;
+-      default:
+-         break;
+-      }
+-      if (type->type)
+-         fprintf(f, " glsl_type=%s", glsl_get_type_name(type->type));
+-      break;
+-   }
+-
+-   default:
+-      break;
+-   }
+-   fprintf(f, "\n");
+-}
+-
+-void
+-vtn_dump_values(struct vtn_builder *b, FILE *f)
+-{
+-   fprintf(f, "=== SPIR-V values\n");
+-   for (unsigned i = 1; i < b->value_id_bound; i++) {
+-      struct vtn_value *val = &b->values[i];
+-      fprintf(f, "%8d = ", i);
+-      vtn_print_value(b, val, f);
+-   }
+-   fprintf(f, "===\n");
+-}
+--- a/src/compiler/spirv/vtn_alu.c
++++ b/src/compiler/spirv/vtn_alu.c
+@@ -578,6 +578,8 @@
+       return nir_imm_zero(&b->nb, src->num_components, src->bit_size);
+    }
+ 
++   nir_def *src1; /* (the second of a sum, which is made first: the order of evaluating arguments is the compiler's) */
++
+    switch (opcode) {
+    case SpvOpDPdx:
+       return nir_ddx(&b->nb, src);
+@@ -592,17 +594,14 @@
+    case SpvOpDPdyCoarse:
+       return nir_ddy_coarse(&b->nb, src);
+    case SpvOpFwidth:
+-      return nir_fadd(&b->nb,
+-                      nir_fabs(&b->nb, nir_ddx(&b->nb, src)),
+-                      nir_fabs(&b->nb, nir_ddy(&b->nb, src)));
++      src1 = nir_fabs(&b->nb, nir_ddy(&b->nb, src));
++      return nir_fadd(&b->nb, nir_fabs(&b->nb, nir_ddx(&b->nb, src)), src1);
+    case SpvOpFwidthFine:
+-      return nir_fadd(&b->nb,
+-                      nir_fabs(&b->nb, nir_ddx_fine(&b->nb, src)),
+-                      nir_fabs(&b->nb, nir_ddy_fine(&b->nb, src)));
++      src1 = nir_fabs(&b->nb, nir_ddy_fine(&b->nb, src));
++      return nir_fadd(&b->nb, nir_fabs(&b->nb, nir_ddx_fine(&b->nb, src)), src1);
+    case SpvOpFwidthCoarse:
+-      return nir_fadd(&b->nb,
+-                      nir_fabs(&b->nb, nir_ddx_coarse(&b->nb, src)),
+-                      nir_fabs(&b->nb, nir_ddy_coarse(&b->nb, src)));
++      src1 = nir_fabs(&b->nb, nir_ddy_coarse(&b->nb, src));
++      return nir_fadd(&b->nb, nir_fabs(&b->nb, nir_ddx_coarse(&b->nb, src)), src1);
+    default: UNREACHABLE("Not a derivative opcode");
+    }
+ }
+@@ -852,8 +851,8 @@
+       const bool save_exact = b->nb.exact;
+ 
+       b->nb.exact = true;
+-      dest->def = nir_iand(&b->nb, nir_feq(&b->nb, src[0], src[0]),
+-                                   nir_feq(&b->nb, src[1], src[1]));
++      src[1] = nir_feq(&b->nb, src[1], src[1]);
++      dest->def = nir_iand(&b->nb, nir_feq(&b->nb, src[0], src[0]), src[1]);
+       b->nb.exact = save_exact;
+       break;
+    }
+@@ -862,8 +861,8 @@
+       const bool save_exact = b->nb.exact;
+ 
+       b->nb.exact = true;
+-      dest->def = nir_ior(&b->nb, nir_fneu(&b->nb, src[0], src[0]),
+-                                  nir_fneu(&b->nb, src[1], src[1]));
++      src[1] = nir_fneu(&b->nb, src[1], src[1]);
++      dest->def = nir_ior(&b->nb, nir_fneu(&b->nb, src[0], src[0]), src[1]);
+       b->nb.exact = save_exact;
+       break;
+    }
+@@ -894,12 +893,9 @@
+        * whatever is left to !(a < b || b < a).  Since some applications will
+        * open-code this sequence, these optimizations are needed anyway.
+        */
+-      dest->def =
+-         nir_ior(&b->nb,
+-                 nir_feq(&b->nb, src[0], src[1]),
+-                 nir_ior(&b->nb,
+-                         nir_fneu(&b->nb, src[0], src[0]),
+-                         nir_fneu(&b->nb, src[1], src[1])));
++      nir_def *nan = nir_fneu(&b->nb, src[1], src[1]);
++      nan = nir_ior(&b->nb, nir_fneu(&b->nb, src[0], src[0]), nan);
++      dest->def = nir_ior(&b->nb, nir_feq(&b->nb, src[0], src[1]), nan);
+ 
+       b->nb.exact = save_exact;
+       break;
+@@ -957,12 +953,9 @@
+        * whatever is left to (a < b || b < a).  Since some applications will
+        * open-code this sequence, these optimizations are needed anyway.
+        */
+-      dest->def =
+-         nir_iand(&b->nb,
+-                  nir_fneu(&b->nb, src[0], src[1]),
+-                  nir_iand(&b->nb,
+-                          nir_feq(&b->nb, src[0], src[0]),
+-                          nir_feq(&b->nb, src[1], src[1])));
++      nir_def *not_nan = nir_feq(&b->nb, src[1], src[1]);
++      not_nan = nir_iand(&b->nb, nir_feq(&b->nb, src[0], src[0]), not_nan);
++      dest->def = nir_iand(&b->nb, nir_fneu(&b->nb, src[0], src[1]), not_nan);
+ 
+       b->nb.exact = save_exact;
+       break;
+--- a/src/compiler/spirv/vtn_cfg.c
++++ b/src/compiler/spirv/vtn_cfg.c
+@@ -765,19 +765,13 @@
+ vtn_function_emit(struct vtn_builder *b, struct vtn_function *func,
+                   vtn_instruction_handler instruction_handler)
+ {
+-   static int force_unstructured = -1;
+-   if (force_unstructured < 0) {
+-      force_unstructured =
+-         debug_get_bool_option("MESA_SPIRV_FORCE_UNSTRUCTURED", false);
+-   }
+-
+    nir_function_impl *impl = func->nir_func->impl;
+    b->nb = nir_builder_at(nir_after_impl(impl));
+    b->func = func;
+    b->nb.exact = b->exact;
+    b->phi_table = _mesa_pointer_hash_table_create(b);
+ 
+-   if (b->shader->info.stage == MESA_SHADER_KERNEL || force_unstructured) {
++   if (b->shader->info.stage == MESA_SHADER_KERNEL) {
+       impl->structured = false;
+       vtn_emit_cf_func_unstructured(b, func, instruction_handler);
+    } else {
+--- a/src/compiler/spirv/vtn_glsl450.c
++++ b/src/compiler/spirv/vtn_glsl450.c
+@@ -97,8 +97,9 @@
+    for (unsigned i = 0; i < size; i += 2) {
+       nir_def *term;
+       if (i + 1 < size) {
+-         term = nir_fsub(b, nir_channel(b, prod, i),
+-                            nir_channel(b, prod, i + 1));
++         /* (the order in which a compiler evaluates arguments is its own, and it is the order of the instructions) */
++         nir_def *next = nir_channel(b, prod, i + 1);
++         term = nir_fsub(b, nir_channel(b, prod, i), next);
+       } else {
+          term = nir_channel(b, prod, i);
+       }
+@@ -198,10 +199,10 @@
+                        nir_ffma_imm2(b, abs_x, p0_plus_xp1, M_PI_4f - 1.0f),
+                        M_PI_2f);
+ 
+-   nir_def *result0 = nir_fmul(b, nir_fsign(b, x),
+-                      nir_a_minus_bc(b, nir_imm_floatN_t(b, M_PI_2f, x->bit_size),
+-                                        nir_fsqrt(b, nir_fsub(b, one, abs_x)),
+-                                        expr_tail));
++   nir_def *root = nir_fsqrt(b, nir_fsub(b, one, abs_x));
++   nir_def *result0 = nir_a_minus_bc(b, nir_imm_floatN_t(b, M_PI_2f, x->bit_size),
++                                        root, expr_tail);
++   result0 = nir_fmul(b, nir_fsign(b, x), result0);
+    if (piecewise) {
+       /* approximation for |x| < 0.5 */
+       const float pS0 =  1.6666586697e-01f;
+@@ -369,10 +370,8 @@
+        * produce the expected NaN.  To get ±0, directly compare for equality
+        * with Inf instead of using fisfinite (which is false for NaN).
+        */
+-      dest->def = nir_bcsel(nb,
+-                            nir_ieq(nb, abs, inf),
+-                            signed_zero,
+-                            nir_ior(nb, signed_zero, nir_ffract(nb, abs)));
++      dest->def = nir_ior(nb, signed_zero, nir_ffract(nb, abs));
++      dest->def = nir_bcsel(nb, nir_ieq(nb, abs, inf), signed_zero, dest->def);
+ 
+       struct vtn_pointer *i_ptr = vtn_value(b, w[6], vtn_value_type_pointer)->pointer;
+       struct vtn_ssa_value *whole = vtn_create_ssa_value(b, i_ptr->type->pointed->type);
+@@ -391,10 +390,8 @@
+       vtn_assert(glsl_type_is_struct_or_ifc(dest_type));
+ 
+       /* See GLSLstd450Modf for explanation of the Inf and NaN handling. */
+-      dest->elems[0]->def = nir_bcsel(nb,
+-                                      nir_ieq(nb, abs, inf),
+-                                      signed_zero,
+-                                      nir_ior(nb, signed_zero, nir_ffract(nb, abs)));
++      dest->elems[0]->def = nir_ior(nb, signed_zero, nir_ffract(nb, abs));
++      dest->elems[0]->def = nir_bcsel(nb, nir_ieq(nb, abs, inf), signed_zero, dest->elems[0]->def);
+       dest->elems[1]->def = nir_ior(nb, signed_zero, nir_ffloor(nb, abs));
+       break;
+    }
+@@ -467,9 +464,10 @@
+ 
+    case GLSLstd450FaceForward:
+       dest->def =
+-         nir_bcsel(nb, nir_flt(nb, nir_fdot(nb, src[2], src[1]),
+-                                   NIR_IMM_FP(nb, 0.0)),
+-                       src[0], nir_fneg(nb, src[0]));
++         nir_fneg(nb, src[0]);
++      dest->def = nir_bcsel(nb, nir_flt(nb, nir_fdot(nb, src[2], src[1]),
++                                            NIR_IMM_FP(nb, 0.0)),
++                                src[0], dest->def);
+       break;
+ 
+    case GLSLstd450Reflect:
+@@ -505,9 +503,8 @@
+          nir_a_minus_bc(nb, one, eta,
+                             nir_fmul(nb, eta, nir_a_minus_bc(nb, one, n_dot_i, n_dot_i)));
+       nir_def *result =
+-         nir_a_minus_bc(nb, nir_fmul(nb, eta, I),
+-                            nir_ffma(nb, eta, n_dot_i, nir_fsqrt(nb, k)),
+-                            N);
++         nir_ffma(nb, eta, n_dot_i, nir_fsqrt(nb, k));
++      result = nir_a_minus_bc(nb, nir_fmul(nb, eta, I), result, N);
+       /* XXX: bcsel, or if statement? */
+       dest->def = nir_bcsel(nb, nir_flt(nb, k, zero), zero, result);
+       break;
+@@ -516,17 +513,15 @@
+    case GLSLstd450Sinh:
+       /* 0.5 * (e^x - e^(-x)) */
+       dest->def =
+-         nir_fmul_imm(nb, nir_fsub(nb, nir_fexp(nb, src[0]),
+-                                       nir_fexp(nb, nir_fneg(nb, src[0]))),
+-                          0.5f);
++         nir_fexp(nb, nir_fneg(nb, src[0]));
++      dest->def = nir_fmul_imm(nb, nir_fsub(nb, nir_fexp(nb, src[0]), dest->def), 0.5f);
+       break;
+ 
+    case GLSLstd450Cosh:
+       /* 0.5 * (e^x + e^(-x)) */
+       dest->def =
+-         nir_fmul_imm(nb, nir_fadd(nb, nir_fexp(nb, src[0]),
+-                                       nir_fexp(nb, nir_fneg(nb, src[0]))),
+-                          0.5f);
++         nir_fexp(nb, nir_fneg(nb, src[0]));
++      dest->def = nir_fmul_imm(nb, nir_fadd(nb, nir_fexp(nb, src[0]), dest->def), 0.5f);
+       break;
+ 
+    case GLSLstd450Tanh: {
+@@ -553,9 +548,8 @@
+       const bool exact = nb->exact;
+ 
+       nb->exact = true;
+-      nir_def *is_regular = nir_flt(nb,
+-                                        nir_imm_floatN_t(nb, 0, bit_size),
+-                                        nir_fabs(nb, src[0]));
++      nir_def *is_regular = nir_fabs(nb, src[0]);
++      is_regular = nir_flt(nb, nir_imm_floatN_t(nb, 0, bit_size), is_regular);
+ 
+       /* The extra 1.0*s ensures that subnormal inputs are flushed to zero
+        * when that is selected by the shader.
+@@ -565,20 +559,18 @@
+                                       nir_imm_floatN_t(nb, 1.0, bit_size));
+       nb->exact = exact;
+ 
+-      dest->def = nir_bcsel(nb,
+-                            is_regular,
+-                            nir_fdiv(nb, nir_fsub(nb, nir_fexp(nb, x),
+-                                                  nir_fexp(nb, nir_fneg(nb, x))),
+-                                     nir_fadd(nb, nir_fexp(nb, x),
+-                                              nir_fexp(nb, nir_fneg(nb, x)))),
+-                            flushed);
++      nir_def *sum = nir_fexp(nb, nir_fneg(nb, x));
++      sum = nir_fadd(nb, nir_fexp(nb, x), sum);
++      nir_def *difference = nir_fexp(nb, nir_fneg(nb, x));
++      difference = nir_fsub(nb, nir_fexp(nb, x), difference);
++      dest->def = nir_bcsel(nb, is_regular, nir_fdiv(nb, difference, sum), flushed);
+       break;
+    }
+ 
+    case GLSLstd450Asinh:
+-      dest->def = nir_fmul(nb, nir_fsign(nb, src[0]),
+-         nir_flog(nb, nir_fadd(nb, nir_fabs(nb, src[0]),
+-                      nir_fsqrt(nb, nir_ffma_imm2(nb, src[0], src[0], 1.0f)))));
++      dest->def = nir_fsqrt(nb, nir_ffma_imm2(nb, src[0], src[0], 1.0f));
++      dest->def = nir_flog(nb, nir_fadd(nb, nir_fabs(nb, src[0]), dest->def));
++      dest->def = nir_fmul(nb, nir_fsign(nb, src[0]), dest->def);
+       break;
+    case GLSLstd450Acosh:
+       dest->def = nir_flog(nb, nir_fadd(nb, src[0],
+@@ -586,9 +578,9 @@
+       break;
+    case GLSLstd450Atanh: {
+       dest->def =
+-         nir_fmul_imm(nb, nir_flog(nb, nir_fdiv(nb, nir_fadd_imm(nb, src[0], 1.0),
+-                                       nir_fsub_imm(nb, 1.0, src[0]))),
+-                          0.5f);
++         nir_fsub_imm(nb, 1.0, src[0]);
++      dest->def = nir_fdiv(nb, nir_fadd_imm(nb, src[0], 1.0), dest->def);
++      dest->def = nir_fmul_imm(nb, nir_flog(nb, dest->def), 0.5f);
+       break;
+    }
+ 
+--- a/src/compiler/spirv/vtn_private.h
++++ b/src/compiler/spirv/vtn_private.h
+@@ -34,14 +34,8 @@
+ #include "spirv_info.h"
+ #include "vtn_generator_ids.h"
+ 
+-extern uint32_t mesa_spirv_debug;
+-
+-#define MESA_SPIRV_DEBUG(flag) unlikely(mesa_spirv_debug & (MESA_SPIRV_DEBUG_ ## flag))
+-
+-#define MESA_SPIRV_DEBUG_STRUCTURED     (1u << 0)
+-#define MESA_SPIRV_DEBUG_VALUES         (1u << 1)
+-#define MESA_SPIRV_DEBUG_ASM            (1u << 2)
+-#define MESA_SPIRV_DEBUG_COLOR          (1u << 3)
++/* (local) Nothing of what the MESA_SPIRV_DEBUG variable would ask to have printed. */
++#define MESA_SPIRV_DEBUG(flag) false
+ 
+ struct vtn_builder;
+ struct vtn_decoration;
+@@ -581,6 +575,13 @@
+    /* Marked as OpEntryPoint */
+    bool is_entrypoint:1;
+ 
++   /* (local) Valid for vtn_value_type_constant: a specialization constant, or
++    * what is worked out of one, that the code reads when it runs. The words
++    * are the instruction's. See vtn_runtime_spec_ssa. */
++   bool is_runtime_spec:1;
++   const uint32_t *spec_words;
++   unsigned spec_count;
++
+    const char *name;
+    struct vtn_decoration *decoration;
+    struct vtn_type *type;
+--- a/src/util/format/u_format.c
++++ b/src/util/format/u_format.c
+@@ -32,71 +32,9 @@
+  * @author Jose Fonseca <jfonseca@vmware.com>
+  */
+ 
+-#include "c11/threads.h"
+ #include "util/detect_arch.h"
+ #include "util/format/u_format.h"
+-#include "util/format/u_format_s3tc.h"
+ #include "util/u_math.h"
+-#include "util/perf/cpu_trace.h"
+-
+-/**
+- * Copy 2D rect from one place to another.
+- * Position and sizes are in pixels.
+- * src_stride may be negative to do vertical flip of pixels from source.
+- */
+-void
+-util_copy_rect(void * dst_in,
+-               enum pipe_format format,
+-               unsigned dst_stride,
+-               unsigned dst_x,
+-               unsigned dst_y,
+-               unsigned width,
+-               unsigned height,
+-               const void * src_in,
+-               int src_stride,
+-               unsigned src_x,
+-               unsigned src_y)
+-{
+-   MESA_TRACE_SCOPE("%s width=%u height=%u", __func__, width, height);
+-
+-   uint8_t *dst = dst_in;
+-   const uint8_t *src = src_in;
+-   unsigned i;
+-   int src_stride_pos = src_stride < 0 ? -src_stride : src_stride;
+-   int blocksize = util_format_get_blocksize(format);
+-   int blockwidth = util_format_get_blockwidth(format);
+-   int blockheight = util_format_get_blockheight(format);
+-
+-   assert(blocksize > 0);
+-   assert(blockwidth > 0);
+-   assert(blockheight > 0);
+-
+-   dst_x /= blockwidth;
+-   dst_y /= blockheight;
+-   width = (width + blockwidth - 1)/blockwidth;
+-   height = (height + blockheight - 1)/blockheight;
+-   src_x /= blockwidth;
+-   src_y /= blockheight;
+-
+-   dst += dst_x * blocksize;
+-   src += src_x * blocksize;
+-   dst += dst_y * dst_stride;
+-   src += src_y * src_stride_pos;
+-   width *= blocksize;
+-
+-   if (width == dst_stride && width == (unsigned)src_stride) {
+-      uint64_t size = (uint64_t)height * width;
+-
+-      assert(size <= SIZE_MAX);
+-      memcpy(dst, src, size);
+-   } else {
+-      for (i = 0; i < height; i++) {
+-         memcpy(dst, src, width);
+-         dst += dst_stride;
+-         src += src_stride;
+-      }
+-   }
+-}
+ 
+ 
+ bool
+@@ -411,131 +349,8 @@
+    return mrd;
+ }
+ 
+-void
+-util_format_unpack_rgba_rect(enum pipe_format format,
+-                   void *dst, unsigned dst_stride,
+-                   const void *src, unsigned src_stride,
+-                   unsigned w, unsigned h)
+-{
+-   const struct util_format_unpack_description *unpack =
+-      util_format_unpack_description(format);
+-
+-   /* Optimized function for block-compressed formats */
+-   if (unpack->unpack_rgba_rect) {
+-      unpack->unpack_rgba_rect(dst, dst_stride, src, src_stride, w, h);
+-   } else {
+-     for (unsigned y = 0; y < h; y++) {
+-        unpack->unpack_rgba(dst, src, w);
+-        src = (const char *)src + src_stride;
+-        dst = (char *)dst + dst_stride;
+-     }
+-  }
+-}
+-
+-void
+-util_format_unpack_rgba_8unorm_rect(enum pipe_format format,
+-                   void *dst, unsigned dst_stride,
+-                   const void *src, unsigned src_stride,
+-                   unsigned w, unsigned h)
+-{
+-   const struct util_format_unpack_description *unpack =
+-      util_format_unpack_description(format);
+-
+-   /* Optimized function for block-compressed formats */
+-   if (unpack->unpack_rgba_8unorm_rect) {
+-      unpack->unpack_rgba_8unorm_rect(dst, dst_stride, src, src_stride, w, h);
+-   } else {
+-     for (unsigned y = 0; y < h; y++) {
+-        unpack->unpack_rgba_8unorm(dst, src, w);
+-        src = (const char *)src + src_stride;
+-        dst = (char *)dst + dst_stride;
+-     }
+-  }
+-}
+-
+-void
+-util_format_read_4(enum pipe_format format,
+-                   void *dst, unsigned dst_stride,
+-                   const void *src, unsigned src_stride,
+-                   unsigned x, unsigned y, unsigned w, unsigned h)
+-{
+-   const struct util_format_description *format_desc;
+-   const uint8_t *src_row;
+-
+-   format_desc = util_format_description(format);
+-
+-   assert(x % format_desc->block.width == 0);
+-   assert(y % format_desc->block.height == 0);
+-
+-   src_row = (const uint8_t *)src + (uint64_t)y*src_stride + x*(format_desc->block.bits/8);
+-
+-   util_format_unpack_rgba_rect(format, dst, dst_stride, src_row, src_stride, w, h);
+-}
+-
+-
+-void
+-util_format_write_4(enum pipe_format format,
+-                     const void *src, unsigned src_stride,
+-                     void *dst, unsigned dst_stride,
+-                     unsigned x, unsigned y, unsigned w, unsigned h)
+-{
+-   const struct util_format_description *format_desc;
+-   const struct util_format_pack_description *pack =
+-      util_format_pack_description(format);
+-   uint8_t *dst_row;
+-
+-   format_desc = util_format_description(format);
+-
+-   assert(x % format_desc->block.width == 0);
+-   assert(y % format_desc->block.height == 0);
+-
+-   dst_row = (uint8_t *)dst + (uint64_t)y*dst_stride + x*(format_desc->block.bits/8);
+-
+-   if (util_format_is_pure_uint(format))
+-      pack->pack_rgba_uint(dst_row, dst_stride, src, src_stride, w, h);
+-   else if (util_format_is_pure_sint(format))
+-      pack->pack_rgba_sint(dst_row, dst_stride, src, src_stride, w, h);
+-   else
+-      pack->pack_rgba_float(dst_row, dst_stride, src, src_stride, w, h);
+-}
+-
+-
+-void
+-util_format_read_4ub(enum pipe_format format, uint8_t *dst, unsigned dst_stride, const void *src, unsigned src_stride, unsigned x, unsigned y, unsigned w, unsigned h)
+-{
+-   const struct util_format_description *format_desc;
+-   const uint8_t *src_row;
+-
+-   format_desc = util_format_description(format);
+-
+-   assert(x % format_desc->block.width == 0);
+-   assert(y % format_desc->block.height == 0);
+-
+-   src_row = (const uint8_t *)src + (uint64_t)y*src_stride + x*(format_desc->block.bits/8);
+-
+-   util_format_unpack_rgba_8unorm_rect(format, dst, dst_stride, src_row, src_stride, w, h);
+-}
+-
+-
+-void
+-util_format_write_4ub(enum pipe_format format, const uint8_t *src, unsigned src_stride, void *dst, unsigned dst_stride, unsigned x, unsigned y, unsigned w, unsigned h)
+-{
+-   const struct util_format_description *format_desc;
+-   const struct util_format_pack_description *pack =
+-      util_format_pack_description(format);
+-   uint8_t *dst_row;
+-   const uint8_t *src_row;
+ 
+-   format_desc = util_format_description(format);
+ 
+-   assert(x % format_desc->block.width == 0);
+-   assert(y % format_desc->block.height == 0);
+-
+-   dst_row = (uint8_t *)dst + (uint64_t)y*dst_stride + x*(format_desc->block.bits/8);
+-   src_row = src;
+-
+-   pack->pack_rgba_8unorm(dst_row, dst_stride, src_row, src_stride, w, h);
+-}
+ 
+ /**
+  * Check if we can safely memcopy from the source format to the dest format.
+@@ -689,265 +504,6 @@
+ }
+ 
+ 
+-bool
+-util_format_translate(enum pipe_format dst_format,
+-                      void *dst, unsigned dst_stride,
+-                      unsigned dst_x, unsigned dst_y,
+-                      enum pipe_format src_format,
+-                      const void *src, unsigned src_stride,
+-                      unsigned src_x, unsigned src_y,
+-                      unsigned width, unsigned height)
+-{
+-   const struct util_format_description *dst_format_desc;
+-   const struct util_format_description *src_format_desc;
+-   const struct util_format_pack_description *pack =
+-      util_format_pack_description(dst_format);
+-   const struct util_format_unpack_description *unpack =
+-      util_format_unpack_description(src_format);
+-   uint8_t *dst_row;
+-   const uint8_t *src_row;
+-   unsigned x_step, y_step;
+-   unsigned dst_step;
+-   unsigned src_step;
+-
+-   dst_format_desc = util_format_description(dst_format);
+-   src_format_desc = util_format_description(src_format);
+-
+-   if (util_is_format_compatible(src_format_desc, dst_format_desc)) {
+-      /*
+-       * Trivial case.
+-       */
+-
+-      util_copy_rect(dst, dst_format, dst_stride,  dst_x, dst_y,
+-                     width, height, src, (int)src_stride,
+-                     src_x, src_y);
+-      return true;
+-   }
+-
+-   assert(dst_x % dst_format_desc->block.width == 0);
+-   assert(dst_y % dst_format_desc->block.height == 0);
+-   assert(src_x % src_format_desc->block.width == 0);
+-   assert(src_y % src_format_desc->block.height == 0);
+-
+-   dst_row = (uint8_t *)dst + (uint64_t)dst_y*dst_stride + dst_x*(dst_format_desc->block.bits/8);
+-   src_row = (const uint8_t *)src + (uint64_t)src_y*src_stride + src_x*(src_format_desc->block.bits/8);
+-
+-   /*
+-    * This works because all pixel formats have pixel blocks with power of two
+-    * sizes.
+-    */
+-
+-   y_step = MAX2(dst_format_desc->block.height, src_format_desc->block.height);
+-   x_step = MAX2(dst_format_desc->block.width, src_format_desc->block.width);
+-   assert(y_step % dst_format_desc->block.height == 0);
+-   assert(y_step % src_format_desc->block.height == 0);
+-
+-   dst_step = y_step / dst_format_desc->block.height * dst_stride;
+-   src_step = y_step / src_format_desc->block.height * src_stride;
+-
+-   /*
+-    * TODO: double formats will loose precision
+-    * TODO: Add a special case for formats that are mere swizzles of each other
+-    */
+-
+-   if (src_format_desc->colorspace == UTIL_FORMAT_COLORSPACE_ZS ||
+-       dst_format_desc->colorspace == UTIL_FORMAT_COLORSPACE_ZS) {
+-      float *tmp_z = NULL;
+-      uint8_t *tmp_s = NULL;
+-
+-      assert(x_step == 1);
+-      assert(y_step == 1);
+-
+-      if (unpack->unpack_z_float && pack->pack_z_float) {
+-         tmp_z = malloc(width * sizeof *tmp_z);
+-      }
+-
+-      if (unpack->unpack_s_8uint && pack->pack_s_8uint) {
+-         tmp_s = malloc(width * sizeof *tmp_s);
+-      }
+-
+-      while (height--) {
+-         if (tmp_z) {
+-            util_format_unpack_z_float(src_format, tmp_z, src_row, width);
+-            util_format_pack_z_float(dst_format, dst_row, tmp_z, width);
+-         }
+-
+-         if (tmp_s) {
+-            util_format_unpack_s_8uint(src_format, tmp_s, src_row, width);
+-            util_format_pack_s_8uint(dst_format, dst_row, tmp_s, width);
+-         }
+-
+-         dst_row += dst_step;
+-         src_row += src_step;
+-      }
+-
+-      free(tmp_s);
+-
+-      free(tmp_z);
+-
+-      return true;
+-   }
+-
+-   if (util_format_fits_8unorm(src_format_desc) ||
+-       util_format_fits_8unorm(dst_format_desc)) {
+-      unsigned tmp_stride;
+-      uint8_t *tmp_row;
+-
+-      if ((!unpack->unpack_rgba_8unorm && !unpack->unpack_rgba_8unorm_rect) ||
+-          !pack->pack_rgba_8unorm) {
+-         return false;
+-      }
+-
+-      tmp_stride = MAX2(width, x_step) * 4 * sizeof *tmp_row;
+-      tmp_row = malloc((uint64_t)y_step * tmp_stride);
+-      if (!tmp_row)
+-         return false;
+-
+-      while (height >= y_step) {
+-         util_format_unpack_rgba_8unorm_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, y_step);
+-         pack->pack_rgba_8unorm(dst_row, dst_stride, tmp_row, tmp_stride, width, y_step);
+-
+-         dst_row += dst_step;
+-         src_row += src_step;
+-         height -= y_step;
+-      }
+-
+-      if (height) {
+-         util_format_unpack_rgba_8unorm_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, height);
+-         pack->pack_rgba_8unorm(dst_row, dst_stride, tmp_row, tmp_stride, width, height);
+-      }
+-
+-      free(tmp_row);
+-   }
+-   else if (util_format_is_pure_sint(src_format) ||
+-            util_format_is_pure_sint(dst_format)) {
+-      unsigned tmp_stride;
+-      int *tmp_row;
+-
+-      if (util_format_is_pure_sint(src_format) !=
+-          util_format_is_pure_sint(dst_format)) {
+-         return false;
+-      }
+-
+-      tmp_stride = MAX2(width, x_step) * 4 * sizeof *tmp_row;
+-      tmp_row = malloc((uint64_t)y_step * tmp_stride);
+-      if (!tmp_row)
+-         return false;
+-
+-      while (height >= y_step) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, y_step);
+-         pack->pack_rgba_sint(dst_row, dst_stride, tmp_row, tmp_stride, width, y_step);
+-
+-         dst_row += dst_step;
+-         src_row += src_step;
+-         height -= y_step;
+-      }
+-
+-      if (height) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, height);
+-         pack->pack_rgba_sint(dst_row, dst_stride, tmp_row, tmp_stride, width, height);
+-      }
+-
+-      free(tmp_row);
+-   }
+-   else if (util_format_is_pure_uint(src_format) ||
+-            util_format_is_pure_uint(dst_format)) {
+-      unsigned tmp_stride;
+-      unsigned int *tmp_row;
+-
+-      if ((!unpack->unpack_rgba && !unpack->unpack_rgba_rect) ||
+-          !pack->pack_rgba_uint) {
+-         return false;
+-      }
+-
+-      tmp_stride = MAX2(width, x_step) * 4 * sizeof *tmp_row;
+-      tmp_row = malloc((uint64_t)y_step * tmp_stride);
+-      if (!tmp_row)
+-         return false;
+-
+-      while (height >= y_step) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, y_step);
+-         pack->pack_rgba_uint(dst_row, dst_stride, tmp_row, tmp_stride, width, y_step);
+-
+-         dst_row += dst_step;
+-         src_row += src_step;
+-         height -= y_step;
+-      }
+-
+-      if (height) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, height);
+-         pack->pack_rgba_uint(dst_row, dst_stride, tmp_row, tmp_stride, width, height);
+-      }
+-
+-      free(tmp_row);
+-   }
+-   else {
+-      unsigned tmp_stride;
+-      float *tmp_row;
+-
+-      if ((!unpack->unpack_rgba && !unpack->unpack_rgba_rect) ||
+-          !pack->pack_rgba_float) {
+-         return false;
+-      }
+-
+-      tmp_stride = MAX2(width, x_step) * 4 * sizeof *tmp_row;
+-      tmp_row = malloc((uint64_t)y_step * tmp_stride);
+-      if (!tmp_row)
+-         return false;
+-
+-      while (height >= y_step) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, y_step);
+-         pack->pack_rgba_float(dst_row, dst_stride, tmp_row, tmp_stride, width, y_step);
+-
+-         dst_row += dst_step;
+-         src_row += src_step;
+-         height -= y_step;
+-      }
+-
+-      if (height) {
+-         util_format_unpack_rgba_rect(src_format, tmp_row, tmp_stride, src_row, src_stride, width, height);
+-         pack->pack_rgba_float(dst_row, dst_stride, tmp_row, tmp_stride, width, height);
+-      }
+-
+-      free(tmp_row);
+-   }
+-   return true;
+-}
+-
+-bool
+-util_format_translate_3d(enum pipe_format dst_format,
+-                         void *dst, unsigned dst_stride,
+-                         uint64_t dst_slice_stride,
+-                         unsigned dst_x, unsigned dst_y,
+-                         unsigned dst_z,
+-                         enum pipe_format src_format,
+-                         const void *src, unsigned src_stride,
+-                         uint64_t src_slice_stride,
+-                         unsigned src_x, unsigned src_y,
+-                         unsigned src_z, unsigned width,
+-                         unsigned height, unsigned depth)
+-{
+-   uint8_t *dst_layer;
+-   const uint8_t *src_layer;
+-   unsigned z;
+-   dst_layer = dst;
+-   src_layer = src;
+-   dst_layer += dst_z * dst_slice_stride;
+-   src_layer += src_z * src_slice_stride;
+-   for (z = 0; z < depth; ++z) {
+-      if (!util_format_translate(dst_format, dst_layer, dst_stride,
+-                                 dst_x, dst_y,
+-                                 src_format, src_layer, src_stride,
+-                                 src_x, src_y,
+-                                 width, height))
+-          return false;
+-
+-      dst_layer += dst_slice_stride;
+-      src_layer += src_slice_stride;
+-   }
+-   return true;
+-}
+-
+ void util_format_compose_swizzles(const unsigned char swz1[4],
+                                   const unsigned char swz2[4],
+                                   unsigned char dst[4])
+@@ -1135,33 +691,6 @@
+    }
+ }
+ 
+-static const struct util_format_unpack_description *util_format_unpack_table[PIPE_FORMAT_COUNT];
+-
+-static void
+-util_format_unpack_table_init(void)
+-{
+-   for (enum pipe_format format = PIPE_FORMAT_NONE; format < PIPE_FORMAT_COUNT; format++) {
+-#if (DETECT_ARCH_AARCH64 || DETECT_ARCH_ARM) && !defined(NO_FORMAT_ASM) && !defined(__SOFTFP__)
+-      const struct util_format_unpack_description *unpack = util_format_unpack_description_neon(format);
+-      if (unpack) {
+-         util_format_unpack_table[format] = unpack;
+-         continue;
+-      }
+-#endif
+-
+-      util_format_unpack_table[format] = util_format_unpack_description_generic(format);
+-   }
+-}
+-
+-const struct util_format_unpack_description *
+-util_format_unpack_description(enum pipe_format format)
+-{
+-   static once_flag flag = ONCE_FLAG_INIT;
+-   call_once(&flag, util_format_unpack_table_init);
+-
+-   return util_format_unpack_table[format];
+-}
+-
+ enum pipe_format
+ util_format_rgbx_to_rgba(enum pipe_format format)
+ {
+--- a/src/util/futex.h
++++ b/src/util/futex.h
+@@ -24,21 +24,8 @@
+ #ifndef UTIL_FUTEX_H
+ #define UTIL_FUTEX_H
+ 
+-#if THREAD_SANITIZER
++/* No system's futexes: the only locks of what is here are taken rarely, and a C11 mutex does for them everywhere. */
+ #define UTIL_FUTEX_SUPPORTED 0
+-#else
+-#if defined(HAVE_LINUX_FUTEX_H) && defined(__linux__)
+-#define UTIL_FUTEX_SUPPORTED 1
+-#elif defined(__FreeBSD__)
+-#define UTIL_FUTEX_SUPPORTED 1
+-#elif defined(__OpenBSD__)
+-#define UTIL_FUTEX_SUPPORTED 1
+-#elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
+-#define UTIL_FUTEX_SUPPORTED 1
+-#else
+-#define UTIL_FUTEX_SUPPORTED 0
+-#endif
+-#endif
+ 
+ #if UTIL_FUTEX_SUPPORTED
+ #include <stdint.h>
+--- a/src/util/glheader.h
++++ b/src/util/glheader.h
+@@ -23,97 +23,163 @@
+  * OTHER DEALINGS IN THE SOFTWARE.
+  */
+ 
+-
+-/**
+- * \file glheader.h
+- * Wrapper for GL/gl*.h and GLES[3|2|]/gl*.h
+- */
+-
+-
+ #ifndef GLHEADER_H
+ #define GLHEADER_H
+ 
++/* The names of types that GLSL's types are given in glsl_types.c and builtin_types.c, and no more of OpenGL. */
+ 
+-#define GL_GLEXT_PROTOTYPES
+-#if defined(_WIN32) && !defined(__CYGWIN__)
+-/* Prevent glheader.h from including <windows.h> by defining APIENTRY */
+-#pragma push_macro("APIENTRY")
+-#ifndef APIENTRY
+-#define APIENTRY GLAPIENTRY
+-#endif
+-#include "GL/gl.h"
+-#include "GL/glext.h"
+-#pragma pop_macro("APIENTRY")
+-#else /* !(defined(_WIN32) && !defined(__CYGWIN__)) */
+-#include "GL/gl.h"
+-#include "GL/glext.h"
+-#endif /* defined(_WIN32) && !defined(__CYGWIN__) */
+-
+-/**
+- * Define GL_API, GL_APICALL and GL_APIENTRY to avoid MSVC/MinGW warnings
+- * about different dllimport attributes for prototypes between
+- * GL/gl*.h and GLES[|3|2]/gl*.h
+- */
+-#define GL_API GLAPI
+-#define GL_APICALL GLAPI
+-#define GL_APIENTRY GLAPIENTRY
+-
+-/**
+- * The order for including GLES[|3|2]/gl*.h headers are from newest to oldest.
+- * As the newer header contains extra symbols that are not present in the
+- * older header, some extra symbols can be visible only when you include the
+- * newer header first; otherwise, if the older header is included first, some
+- * extra symbols will be hidden by the older header.
+- * For example, suppose we move the inclusion of GLES/gl*.h to the front,
+- * then GL_SAMPLER_EXTERNAL_OES will not be present and cause compiling error.
+- */
+-
+-
+-#include "GLES3/gl3.h"
+-#include "GLES3/gl31.h"
+-#include "GLES3/gl32.h"
+-#include "GLES3/gl3ext.h"
+-#include "GLES2/gl2.h"
+-#include "GLES2/gl2ext.h"
+-#include "GLES/gl.h"
+-#include "GLES/glext.h"
+-
+-#ifdef __cplusplus
+-extern "C" {
+-#endif
+-
+-
+-/* Custom Mesa types to save space. */
+-typedef unsigned char GLenum8; /* only for primitive modes */
+-typedef unsigned short GLenum16;
+-typedef unsigned char GLbitfield8;
+-typedef unsigned short GLbitfield16;
+-typedef GLuint64 GLbitfield64;
+-
+-/* This is for packing the GL index type. The reason it's a structure is that
+- * we don't want it to be used as integer accidentally.
+- */
+-typedef struct {
+-   unsigned char value;
+-} GLindextype;
+-
+-/* There is no formal spec for the following extension. */
+-#ifndef GL_ATI_texture_compression_3dc
+-#define GL_ATI_texture_compression_3dc                          1
+-#define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI                   0x8837
+-#endif
+-
+-/**
+- * Internal token to represent a GLSL shader program (a collection of
+- * one or more shaders that get linked together).  Note that GLSL
+- * shaders and shader programs share one name space (one hash table)
+- * so we need a value that's different from any of the
+- * GL_VERTEX/FRAGMENT/GEOMETRY_PROGRAM tokens.
+- */
+-#define GL_SHADER_PROGRAM_MESA                                  0x9999
+-
+-#ifdef __cplusplus
+-}
+-#endif
++#define GL_BOOL                                              0x8B56
++#define GL_BOOL_VEC2                                         0x8B57
++#define GL_BOOL_VEC3                                         0x8B58
++#define GL_BOOL_VEC4                                         0x8B59
++#define GL_BUFFER_SIZE                                       0x8764
++#define GL_DOUBLE                                            0x140A
++#define GL_DOUBLE_MAT2                                       0x8F46
++#define GL_DOUBLE_MAT2x3                                     0x8F49
++#define GL_DOUBLE_MAT2x4                                     0x8F4A
++#define GL_DOUBLE_MAT3                                       0x8F47
++#define GL_DOUBLE_MAT3x2                                     0x8F4B
++#define GL_DOUBLE_MAT3x4                                     0x8F4C
++#define GL_DOUBLE_MAT4                                       0x8F48
++#define GL_DOUBLE_MAT4x2                                     0x8F4D
++#define GL_DOUBLE_MAT4x3                                     0x8F4E
++#define GL_DOUBLE_VEC2                                       0x8FFC
++#define GL_DOUBLE_VEC3                                       0x8FFD
++#define GL_DOUBLE_VEC4                                       0x8FFE
++#define GL_FLOAT                                             0x1406
++#define GL_FLOAT16_MAT2_AMD                                  0x91C5
++#define GL_FLOAT16_MAT2x3_AMD                                0x91C8
++#define GL_FLOAT16_MAT2x4_AMD                                0x91C9
++#define GL_FLOAT16_MAT3_AMD                                  0x91C6
++#define GL_FLOAT16_MAT3x2_AMD                                0x91CA
++#define GL_FLOAT16_MAT3x4_AMD                                0x91CB
++#define GL_FLOAT16_MAT4_AMD                                  0x91C7
++#define GL_FLOAT16_MAT4x2_AMD                                0x91CC
++#define GL_FLOAT16_MAT4x3_AMD                                0x91CD
++#define GL_FLOAT16_NV                                        0x8FF8
++#define GL_FLOAT16_VEC2_NV                                   0x8FF9
++#define GL_FLOAT16_VEC3_NV                                   0x8FFA
++#define GL_FLOAT16_VEC4_NV                                   0x8FFB
++#define GL_FLOAT_MAT2                                        0x8B5A
++#define GL_FLOAT_MAT2x3                                      0x8B65
++#define GL_FLOAT_MAT2x4                                      0x8B66
++#define GL_FLOAT_MAT3                                        0x8B5B
++#define GL_FLOAT_MAT3x2                                      0x8B67
++#define GL_FLOAT_MAT3x4                                      0x8B68
++#define GL_FLOAT_MAT4                                        0x8B5C
++#define GL_FLOAT_MAT4x2                                      0x8B69
++#define GL_FLOAT_MAT4x3                                      0x8B6A
++#define GL_FLOAT_VEC2                                        0x8B50
++#define GL_FLOAT_VEC3                                        0x8B51
++#define GL_FLOAT_VEC4                                        0x8B52
++#define GL_IMAGE_1D                                          0x904C
++#define GL_IMAGE_1D_ARRAY                                    0x9052
++#define GL_IMAGE_2D                                          0x904D
++#define GL_IMAGE_2D_ARRAY                                    0x9053
++#define GL_IMAGE_2D_MULTISAMPLE                              0x9055
++#define GL_IMAGE_2D_MULTISAMPLE_ARRAY                        0x9056
++#define GL_IMAGE_2D_RECT                                     0x904F
++#define GL_IMAGE_3D                                          0x904E
++#define GL_IMAGE_BUFFER                                      0x9051
++#define GL_IMAGE_CUBE                                        0x9050
++#define GL_IMAGE_CUBE_MAP_ARRAY                              0x9054
++#define GL_INT                                               0x1404
++#define GL_INT16_NV                                          0x8FE4
++#define GL_INT16_VEC2_NV                                     0x8FE5
++#define GL_INT16_VEC3_NV                                     0x8FE6
++#define GL_INT16_VEC4_NV                                     0x8FE7
++#define GL_INT64_ARB                                         0x140E
++#define GL_INT64_VEC2_ARB                                    0x8FE9
++#define GL_INT64_VEC3_ARB                                    0x8FEA
++#define GL_INT64_VEC4_ARB                                    0x8FEB
++#define GL_INT8_NV                                           0x8FE0
++#define GL_INT8_VEC2_NV                                      0x8FE1
++#define GL_INT8_VEC3_NV                                      0x8FE2
++#define GL_INT8_VEC4_NV                                      0x8FE3
++#define GL_INT_IMAGE_1D                                      0x9057
++#define GL_INT_IMAGE_1D_ARRAY                                0x905D
++#define GL_INT_IMAGE_2D                                      0x9058
++#define GL_INT_IMAGE_2D_ARRAY                                0x905E
++#define GL_INT_IMAGE_2D_MULTISAMPLE                          0x9060
++#define GL_INT_IMAGE_2D_MULTISAMPLE_ARRAY                    0x9061
++#define GL_INT_IMAGE_2D_RECT                                 0x905A
++#define GL_INT_IMAGE_3D                                      0x9059
++#define GL_INT_IMAGE_BUFFER                                  0x905C
++#define GL_INT_IMAGE_CUBE                                    0x905B
++#define GL_INT_IMAGE_CUBE_MAP_ARRAY                          0x905F
++#define GL_INT_SAMPLER_1D                                    0x8DC9
++#define GL_INT_SAMPLER_1D_ARRAY                              0x8DCE
++#define GL_INT_SAMPLER_2D                                    0x8DCA
++#define GL_INT_SAMPLER_2D_ARRAY                              0x8DCF
++#define GL_INT_SAMPLER_2D_MULTISAMPLE                        0x9109
++#define GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY                  0x910C
++#define GL_INT_SAMPLER_2D_RECT                               0x8DCD
++#define GL_INT_SAMPLER_3D                                    0x8DCB
++#define GL_INT_SAMPLER_BUFFER                                0x8DD0
++#define GL_INT_SAMPLER_CUBE                                  0x8DCC
++#define GL_INT_SAMPLER_CUBE_MAP_ARRAY                        0x900E
++#define GL_INT_VEC2                                          0x8B53
++#define GL_INT_VEC3                                          0x8B54
++#define GL_INT_VEC4                                          0x8B55
++#define GL_INVALID_ENUM                                      0x500
++#define GL_SAMPLER_1D                                        0x8B5D
++#define GL_SAMPLER_1D_ARRAY                                  0x8DC0
++#define GL_SAMPLER_1D_ARRAY_SHADOW                           0x8DC3
++#define GL_SAMPLER_1D_SHADOW                                 0x8B61
++#define GL_SAMPLER_2D                                        0x8B5E
++#define GL_SAMPLER_2D_ARRAY                                  0x8DC1
++#define GL_SAMPLER_2D_ARRAY_SHADOW                           0x8DC4
++#define GL_SAMPLER_2D_MULTISAMPLE                            0x9108
++#define GL_SAMPLER_2D_MULTISAMPLE_ARRAY                      0x910B
++#define GL_SAMPLER_2D_RECT                                   0x8B63
++#define GL_SAMPLER_2D_RECT_SHADOW                            0x8B64
++#define GL_SAMPLER_2D_SHADOW                                 0x8B62
++#define GL_SAMPLER_3D                                        0x8B5F
++#define GL_SAMPLER_BUFFER                                    0x8DC2
++#define GL_SAMPLER_CUBE                                      0x8B60
++#define GL_SAMPLER_CUBE_MAP_ARRAY                            0x900C
++#define GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW                     0x900D
++#define GL_SAMPLER_CUBE_SHADOW                               0x8DC5
++#define GL_SAMPLER_EXTERNAL_OES                              0x8D66
++#define GL_UNIFORM_SIZE                                      0x8A38
++#define GL_UNSIGNED_INT                                      0x1405
++#define GL_UNSIGNED_INT16_NV                                 0x8FF0
++#define GL_UNSIGNED_INT16_VEC2_NV                            0x8FF1
++#define GL_UNSIGNED_INT16_VEC3_NV                            0x8FF2
++#define GL_UNSIGNED_INT16_VEC4_NV                            0x8FF3
++#define GL_UNSIGNED_INT64_ARB                                0x140F
++#define GL_UNSIGNED_INT64_VEC2_ARB                           0x8FF5
++#define GL_UNSIGNED_INT64_VEC3_ARB                           0x8FF6
++#define GL_UNSIGNED_INT64_VEC4_ARB                           0x8FF7
++#define GL_UNSIGNED_INT8_NV                                  0x8FEC
++#define GL_UNSIGNED_INT8_VEC2_NV                             0x8FED
++#define GL_UNSIGNED_INT8_VEC3_NV                             0x8FEE
++#define GL_UNSIGNED_INT8_VEC4_NV                             0x8FEF
++#define GL_UNSIGNED_INT_ATOMIC_COUNTER                       0x92DB
++#define GL_UNSIGNED_INT_IMAGE_1D                             0x9062
++#define GL_UNSIGNED_INT_IMAGE_1D_ARRAY                       0x9068
++#define GL_UNSIGNED_INT_IMAGE_2D                             0x9063
++#define GL_UNSIGNED_INT_IMAGE_2D_ARRAY                       0x9069
++#define GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE                 0x906B
++#define GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE_ARRAY           0x906C
++#define GL_UNSIGNED_INT_IMAGE_2D_RECT                        0x9065
++#define GL_UNSIGNED_INT_IMAGE_3D                             0x9064
++#define GL_UNSIGNED_INT_IMAGE_BUFFER                         0x9067
++#define GL_UNSIGNED_INT_IMAGE_CUBE                           0x9066
++#define GL_UNSIGNED_INT_IMAGE_CUBE_MAP_ARRAY                 0x906A
++#define GL_UNSIGNED_INT_SAMPLER_1D                           0x8DD1
++#define GL_UNSIGNED_INT_SAMPLER_1D_ARRAY                     0x8DD6
++#define GL_UNSIGNED_INT_SAMPLER_2D                           0x8DD2
++#define GL_UNSIGNED_INT_SAMPLER_2D_ARRAY                     0x8DD7
++#define GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE               0x910A
++#define GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY         0x910D
++#define GL_UNSIGNED_INT_SAMPLER_2D_RECT                      0x8DD5
++#define GL_UNSIGNED_INT_SAMPLER_3D                           0x8DD3
++#define GL_UNSIGNED_INT_SAMPLER_BUFFER                       0x8DD8
++#define GL_UNSIGNED_INT_SAMPLER_CUBE                         0x8DD4
++#define GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY               0x900F
++#define GL_UNSIGNED_INT_VEC2                                 0x8DC6
++#define GL_UNSIGNED_INT_VEC3                                 0x8DC7
++#define GL_UNSIGNED_INT_VEC4                                 0x8DC8
+ 
+ #endif /* GLHEADER_H */
+--- a/src/util/half_float.h
++++ b/src/util/half_float.h
+@@ -31,11 +31,6 @@
+ #include <string.h>
+ #include "util/detect_arch.h"
+ #include "util/detect_cc.h"
+-#include "util/u_cpu_detect.h"
+-
+-#if DETECT_ARCH_X86_64
+-#include <xmmintrin.h>
+-#endif
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -59,57 +54,18 @@
+ static inline uint16_t
+ _mesa_float_to_half(float val)
+ {
+-#if DETECT_ARCH_X86_64 && DETECT_CC_GCC
+-   if (util_get_cpu_caps()->has_f16c) {
+-      __m128 in = {val};
+-      __m128i out;
+-
+-      /* $0 = round to nearest */
+-      __asm volatile("vcvtps2ph $0, %1, %0" : "=v"(out) : "v"(in));
+-      return out[0];
+-   }
+-#endif
+    return _mesa_float_to_half_slow(val);
+ }
+ 
+ static inline float
+ _mesa_half_to_float(uint16_t val)
+ {
+-#if DETECT_ARCH_X86_64 && DETECT_CC_GCC
+-   if (util_get_cpu_caps()->has_f16c) {
+-      __m128i in = {val};
+-      __m128 out;
+-
+-      __asm volatile("vcvtph2ps %1, %0" : "=v"(out) : "v"(in));
+-      return out[0];
+-   }
+-#elif DETECT_ARCH_AARCH64 && DETECT_CC_GCC
+-   float result;
+-   uint16_t in = val;
+-
+-   __asm volatile(
+-     "fcvt %s0, %h1\n"
+-     : "=w"(result)
+-     : "w"(in)
+-   );
+-   return result;
+-#endif
+    return _mesa_half_to_float_slow(val);
+ }
+ 
+ static inline uint16_t
+ _mesa_float_to_float16_rtz(float val)
+ {
+-#if DETECT_ARCH_X86_64 && DETECT_CC_GCC
+-   if (util_get_cpu_caps()->has_f16c) {
+-      __m128 in = {val};
+-      __m128i out;
+-
+-      /* $3 = round towards zero (truncate) */
+-      __asm volatile("vcvtps2ph $3, %1, %0" : "=v"(out) : "v"(in));
+-      return out[0];
+-   }
+-#endif
+    return _mesa_float_to_float16_rtz_slow(val);
+ }
+ 
+--- a/src/util/mesa-blake3.h
++++ b/src/util/mesa-blake3.h
+@@ -26,56 +26,20 @@
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <stdbool.h>
+-#include "blake3/blake3.h"
++#include <stdint.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+ 
+-#define mesa_blake3 blake3_hasher
++/* (local) Only the type: nothing here is hashed. */
++#define BLAKE3_OUT_LEN 32
+ #define BLAKE3_OUT_LEN32 (BLAKE3_OUT_LEN / 4)
+ #define BLAKE3_HEX_LEN (2 * BLAKE3_OUT_LEN + 1)
+ #define BLAKE3_PRINTED_LEN (BLAKE3_OUT_LEN32 * 12 - 2)
+ 
+ typedef uint8_t blake3_hash[BLAKE3_OUT_LEN];
+ 
+-static inline void
+-_mesa_blake3_init(struct mesa_blake3 *ctx)
+-{
+-  blake3_hasher_init(ctx);
+-}
+-
+-static inline void
+-_mesa_blake3_update(struct mesa_blake3 *ctx, const void *data, size_t size)
+-{
+-   blake3_hasher_update(ctx, data, size);
+-}
+-
+-static inline void
+-_mesa_blake3_final(struct mesa_blake3 *ctx, blake3_hash result)
+-{
+-   blake3_hasher_finalize(ctx, result, BLAKE3_OUT_LEN);
+-}
+-
+-void
+-_mesa_blake3_format(char *buf, const unsigned char *blake3);
+-
+-void
+-_mesa_blake3_hex_to_blake3(unsigned char *buf, const char *hex);
+-
+-void
+-_mesa_blake3_compute(const void *data, size_t size, blake3_hash result);
+-
+-void
+-_mesa_blake3_print(FILE *f, const blake3_hash blake3);
+-
+-bool
+-_mesa_blake3_from_printed_string(blake3_hash blake3, const char *printed);
+-
+-bool
+-_mesa_printed_blake3_equal(const blake3_hash blake3,
+-                           const uint32_t printed_blake3[BLAKE3_OUT_LEN32]);
+-
+ #ifdef __cplusplus
+ } /* extern C */
+ #endif
+--- a/src/util/u_call_once.h
++++ b/src/util/u_call_once.h
+@@ -37,7 +37,7 @@
+ static ALWAYS_INLINE void
+ util_call_once(util_once_flag *flag, void (*func)(void))
+ {
+-   if (unlikely(!p_atomic_read_relaxed(&flag->called))) {
++   if (unlikely(!p_atomic_read(&flag->called))) {
+       call_once(&flag->flag, func);
+       p_atomic_set(&flag->called, true);
+    }
+@@ -58,7 +58,7 @@
+ static ALWAYS_INLINE void
+ util_call_once_data(util_once_flag *flag, util_call_once_data_func func, const void *data)
+ {
+-   if (unlikely(!p_atomic_read_relaxed(&flag->called))) {
++   if (unlikely(!p_atomic_read(&flag->called))) {
+       util_call_once_data_slow(&(flag->flag), func, data);
+       p_atomic_set(&flag->called, true);
+    }
+--- a/src/util/u_debug.h
++++ b/src/util/u_debug.h
+@@ -409,13 +409,6 @@
+ #endif
+ }
+ 
+-#ifndef HAVE_SECURE_GETENV
+-static inline char *secure_getenv(const char *name)
+-{
+-   return getenv(name);
+-}
+-#endif
+-
+ #define DEBUG_GET_ONCE_BOOL_OPTION(sufix, name, dfault) \
+ static bool \
+ debug_get_option_ ## sufix (void) \
+--- a/src/util/u_endian.h
++++ b/src/util/u_endian.h
+@@ -27,7 +27,12 @@
+ #ifndef U_ENDIAN_H
+ #define U_ENDIAN_H
+ 
+-#ifdef HAVE_ENDIAN_H
++#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
++/* (local) As the compiler says, whatever the system's headers are. */
++# define UTIL_ARCH_LITTLE_ENDIAN 1
++# define UTIL_ARCH_BIG_ENDIAN 0
++
++#elif defined(HAVE_ENDIAN_H)
+ #include <endian.h>
+ 
+ /* glibc */

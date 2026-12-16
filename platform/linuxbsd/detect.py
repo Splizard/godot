@@ -131,6 +131,11 @@ def configure(env: "SConsEnvironment"):
         # PIE has a performance cost on 32-bit, and it's a niche target. Not worth the tradeoff.
         env.Append(CCFLAGS=["-fPIE"], LINKFLAGS=["-pie"])
     env.Append(LINKFLAGS=["-Wl,-z,relro", "-Wl,-z,now"])
+    if env.editor_build:
+        # musl gives a thread 128 KiB of stack unless the program says how much
+        # (glibc does not read this), which the compiler of a console's shaders
+        # all but fills.
+        env.Append(LINKFLAGS=["-Wl,-z,stack-size=8388608"])
 
     if env["linker"] != "default":
         print("Using linker program: " + env["linker"])

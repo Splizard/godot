@@ -426,6 +426,21 @@ Comment: Mbed TLS
 Copyright: The Mbed TLS Contributors
 License: Apache-2.0
 
+Files: thirdparty/mesa/*
+Comment: Mesa 3-D graphics library
+Copyright: 1999-2025, The Mesa contributors
+License: Expat and BSD-2-clause and BSD-3-clause and BSL-1.0
+
+Files: drivers/agc/compiler/agc_compiler.c
+ drivers/agc/compiler/radv/*
+Comment: RADV, the Vulkan driver of the Mesa 3-D graphics library
+Copyright: 2015, Intel Corporation
+ 2016, Red Hat
+ 2016, Bas Nieuwenhuizen
+ 2022, Collabora, Ltd
+ 2014-present, Godot Engine contributors
+License: Expat
+
 Files: thirdparty/meshoptimizer/*
 Comment: meshoptimizer
 Copyright: 2016-2026, Arseny Kapoulkine

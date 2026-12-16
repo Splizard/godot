@@ -40,15 +40,17 @@
 // agc_shader.h), and where the uniforms are for all the stages (an
 // AGCShaderLayout).
 //
-// The console compiles nothing: the code is made when a project is exported,
-// by a program on the exporting machine (compiler/README.md) that the
-// environment variable GODOT_AGC_SHADER_COMPILER names. Without one each
-// stage's SPIR-V is kept in place of its code, and marked as that.
+// The code is compiled from SPIR-V in this process (compiler/agc_compiler.h):
+// by the editor, for the shaders that an export bakes, and by the console, for
+// those that a project makes as it runs.
 class RenderingShaderContainerAGC : public RenderingShaderContainer {
 	GDSOFTCLASS(RenderingShaderContainerAGC, RenderingShaderContainer);
 
 public:
 	static const uint32_t FORMAT_VERSION;
+
+	RenderingShaderContainerAGC(bool p_emulated_gpu = false) :
+			emulated_gpu(p_emulated_gpu) {}
 
 	// The shader's AGCShaderLayout, to be read with agc_shader_layout_read.
 	// It is kept after the stages in the container's bytes.
@@ -77,11 +79,10 @@ protected:
 	virtual uint32_t _to_bytes_footer_extra_data(uint8_t *p_bytes) const override;
 
 private:
+	// To compile to nothing that an emulator of the console lacks.
+	bool emulated_gpu = false;
+
 	bool _set_stage(uint32_t p_index, RDC::ShaderStage p_stage, const PackedByteArray &p_record);
-	bool _set_code_not_compiled(const ReflectShader &p_shader);
-#ifdef TOOLS_ENABLED
-	bool _set_code_compiled(const ReflectShader &p_shader, const String &p_compiler);
-#endif
 };
 
 class RenderingShaderContainerFormatAGC : public RenderingShaderContainerFormat {
@@ -89,6 +90,10 @@ public:
 	virtual Ref<RenderingShaderContainer> create_container() const override;
 	virtual ShaderLanguageVersion get_shader_language_version() const override;
 	virtual ShaderSpirvVersion get_shader_spirv_version(ShaderStage p_stage) const override;
-	RenderingShaderContainerFormatAGC();
+	virtual String get_configuration() const override { return emulated_gpu ? "emulated_gpu" : ""; }
+	RenderingShaderContainerFormatAGC(bool p_emulated_gpu = false);
 	virtual ~RenderingShaderContainerFormatAGC();
+
+private:
+	bool emulated_gpu = false;
 };

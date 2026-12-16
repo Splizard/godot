@@ -61,7 +61,11 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 	GDSOFTCLASS(RenderingDeviceDriverAGC, RenderingDeviceDriver);
 
 	RenderingContextDriverAGC *context_driver = nullptr;
+#ifdef PS5_EMULATOR_ENABLED
+	RenderingShaderContainerFormatAGC shader_container_format = RenderingShaderContainerFormatAGC(true);
+#else
 	RenderingShaderContainerFormatAGC shader_container_format;
+#endif
 	Capabilities capabilities;
 	MultiviewCapabilities multiview_capabilities;
 	FragmentShadingRateCapabilities fragment_shading_rate_capabilities;
