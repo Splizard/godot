@@ -13,6 +13,7 @@ from methods import redirect_emitter
 sources = []
 
 common_win = [
+    "os_windows.cpp",
     "display_server_windows.cpp",
     "key_mapping_windows.cpp",
     "windows_terminal_logger.cpp",
@@ -84,11 +85,8 @@ env.Depends(res_obj, "#core/version_generated.gen.h")
 
 env.add_source_files(sources, common_win)
 
-# (only the OS knows of the console: the rest is the same for both.)
-env_os = env.Clone()
 if env["xbox"]:
-    env_os.Append(CPPDEFINES=["XBOX_ENABLED"])
-env_os.add_source_files(sources, "os_windows.cpp")
+    env.add_source_files(sources, "#platform/xbox/*.cpp")
 
 sources += res_obj
 
@@ -127,7 +125,7 @@ if env["windows_subsystem"] == "gui":
     env_wrap.Depends(prog_wrap, prog)
     sources += common_win_wrap + res_wrap_obj
 
-if env["d3d12"]:
+if env["d3d12"] and not env["xbox"]:
     dxc_target_aliases = {
         "x86_32": "x86",
         "x86_64": "x64",

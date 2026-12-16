@@ -35,7 +35,7 @@
 
 #ifdef D3D12_BUILTIN_COMPILER
 // The compiler is the engine's own Mesa, and nothing here needs Windows: an
-// editor on any system bakes shaders with it (see drivers/d3d12/README.md).
+// editor on any system bakes shaders with it (see drivers/d3d12/xbox/README.md).
 #include "drivers/d3d12/root_signature_d3d12.h"
 using namespace RootSignatureD3D12; // NOLINT(google-build-using-namespace)
 

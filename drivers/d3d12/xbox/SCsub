@@ -1,12 +1,52 @@
 #!/usr/bin/env python
 from misc.utility.scons_hints import *
 
+import d3d12_xbox_builders
+
 Import("env")
 Import("env_microsoft")
 
 # (a container's shaders are compiled by what drivers/mesa builds.)
-env_container = env_microsoft.Clone()
+env_container = env.Clone()
+env_container.Replace(CPPPATH=env_microsoft["CPPPATH"], CPPDEFINES=env_microsoft["CPPDEFINES"])
 env_container.Append(CPPDEFINES=["D3D12_BUILTIN_COMPILER"])
 
-for source in ["dxil_hash", "root_signature_d3d12", "rendering_shader_container_d3d12"]:
-    env_container.add_source_files(env.drivers_sources, "#drivers/d3d12/" + source + ".cpp")
+driver_obj = []
+
+if not env["d3d12"]:
+    for source in ["dxil_hash", "root_signature_d3d12", "rendering_shader_container_d3d12"]:
+        env_container.add_source_files(driver_obj, "#drivers/d3d12/" + source + ".cpp")
+else:
+    header = env.CommandNoCache(
+        "d3d12_xbox.gen.h",
+        "#thirdparty/directx_headers/include/directx/d3d12.h",
+        env.Run(d3d12_xbox_builders.make_d3d12_xbox_header),
+    )
+    env.Depends(header, "d3d12_xbox_builders.py")
+
+    if not env.msvc:
+        # Match current version used by MinGW. MSVC and Direct3D 12 headers use 500.
+        env_container.Append(CPPDEFINES=[("__REQUIRED_RPCNDR_H_VERSION__", 475)])
+
+    env_thirdparty = env_container.Clone()
+    env_thirdparty.disable_warnings()
+    env_thirdparty.Prepend(
+        CPPPATH=[
+            "#thirdparty/directx_headers/include/directx",
+            "#thirdparty/directx_headers/include/dxguids",
+            "#thirdparty/d3d12ma",
+        ]
+    )
+    # (the console's header is read first, and the PC's is then passed over.)
+    env_thirdparty.Append(CCFLAGS=["/FI" if env.msvc else "-include", header[0].abspath])
+
+    thirdparty_obj = []
+    env_thirdparty.add_source_files(thirdparty_obj, "#thirdparty/d3d12ma/D3D12MemAlloc.cpp")
+    env.Depends(thirdparty_obj, header)
+    env.drivers_sources += thirdparty_obj
+
+    env_container.add_source_files(driver_obj, "#drivers/d3d12/*.cpp")
+    env_container.add_source_files(driver_obj, "*.cpp")
+    env.Depends(driver_obj, header)
+
+env.drivers_sources += driver_obj

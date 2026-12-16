@@ -49,6 +49,10 @@ GODOT_CLANG_WARNING_POP
 #include <guiddef.h>
 #endif
 
+#ifdef XBOX_ENABLED
+#include "drivers/d3d12/xbox/xbox_graphics.h"
+#endif
+
 using Microsoft::WRL::ComPtr;
 
 // Note: symbols are not available in MinGW and old MSVC import libraries.
@@ -88,6 +92,14 @@ RenderingContextDriverD3D12::~RenderingContextDriverD3D12() {
 #endif
 }
 
+#ifdef XBOX_ENABLED
+Error RenderingContextDriverD3D12::_init_device_factory() {
+	// (the one for the Series X and S, which the system has.)
+	lib_d3d12 = LoadLibraryW(L"d3d12_xs.dll");
+	ERR_FAIL_NULL_V_MSG(lib_d3d12, ERR_CANT_CREATE, "The console's Direct3D 12 (d3d12_xs.dll) is not there.");
+	return OK;
+}
+#else
 Error RenderingContextDriverD3D12::_init_device_factory() {
 	uint32_t agility_sdk_version = GLOBAL_GET("rendering/rendering_device/d3d12/agility_sdk_version");
 	String agility_sdk_path = String(".\\") + Engine::get_singleton()->get_architecture_name();
@@ -120,6 +132,7 @@ Error RenderingContextDriverD3D12::_init_device_factory() {
 	}
 	return OK;
 }
+#endif // XBOX_ENABLED
 
 Error RenderingContextDriverD3D12::_initialize_debug_layers() {
 	ComPtr<ID3D12Debug> debug_controller;
@@ -139,6 +152,21 @@ Error RenderingContextDriverD3D12::_initialize_debug_layers() {
 	return OK;
 }
 
+#ifdef XBOX_ENABLED
+Error RenderingContextDriverD3D12::_initialize_devices() {
+	// There is the one GPU, and no DXGI to ask for it.
+	Device device;
+	device.name = "Xbox Series X";
+	device.vendor = Vendor::VENDOR_AMD;
+	device.type = DEVICE_TYPE_INTEGRATED_GPU;
+	driver_devices.push_back(device);
+	return OK;
+}
+
+bool RenderingContextDriverD3D12::use_validation_layers() const {
+	return false;
+}
+#else
 Error RenderingContextDriverD3D12::_create_dxgi_factory() {
 	const UINT dxgi_factory_flags = use_validation_layers() ? DXGI_CREATE_FACTORY_DEBUG : 0;
 
@@ -213,6 +241,7 @@ Error RenderingContextDriverD3D12::_initialize_devices() {
 bool RenderingContextDriverD3D12::use_validation_layers() const {
 	return Engine::get_singleton()->is_validation_layers_enabled();
 }
+#endif // XBOX_ENABLED
 
 Error RenderingContextDriverD3D12::initialize() {
 	Error err = _init_device_factory();
@@ -355,6 +384,11 @@ bool RenderingContextDriverD3D12::is_debug_utils_enabled() const {
 #endif
 }
 
+#ifdef XBOX_ENABLED
+IDXGIAdapter1 *RenderingContextDriverD3D12::create_adapter(uint32_t p_adapter_index) const {
+	return p_adapter_index == 0 ? xbox_create_adapter() : nullptr;
+}
+#else
 IDXGIAdapter1 *RenderingContextDriverD3D12::create_adapter(uint32_t p_adapter_index) const {
 	ComPtr<IDXGIFactory6> factory_6;
 	dxgi_factory.As(&factory_6);
@@ -373,11 +407,17 @@ IDXGIAdapter1 *RenderingContextDriverD3D12::create_adapter(uint32_t p_adapter_in
 
 	return adapter;
 }
+#endif // XBOX_ENABLED
 
 ID3D12DeviceFactory *RenderingContextDriverD3D12::device_factory_get() const {
 	return device_factory.Get();
 }
 
+#ifdef XBOX_ENABLED
+IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
+	return nullptr;
+}
+#else
 IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
 	// Check if the factory is still current. It can become invalid if displays change
 	if (dxgi_factory && !dxgi_factory->IsCurrent()) {
@@ -386,6 +426,7 @@ IDXGIFactory2 *RenderingContextDriverD3D12::dxgi_factory_get() {
 	}
 	return dxgi_factory.Get();
 }
+#endif
 
 bool RenderingContextDriverD3D12::get_tearing_supported() const {
 	return tearing_supported;

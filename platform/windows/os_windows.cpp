@@ -87,6 +87,9 @@ extern "C" {
 #if defined(D3D12_ENABLED)
 #include "drivers/d3d12/rendering_context_driver_d3d12.h"
 #endif
+#if defined(XBOX_ENABLED)
+#include "platform/xbox/display_server_xbox.h"
+#endif
 #if defined(GLES3_ENABLED)
 #include "drivers/gles3/rasterizer_gles3.h"
 #endif
@@ -2984,7 +2987,11 @@ OS_Windows::OS_Windows(HINSTANCE _hInstance) {
 	AudioDriverManager::add_driver(&driver_xaudio2);
 #endif
 
+#ifdef XBOX_ENABLED
+	DisplayServerXbox::register_xbox_driver();
+#else
 	DisplayServerWindows::register_windows_driver();
+#endif
 
 	// Enable ANSI escape code support on Windows 10 v1607 (Anniversary Update) and later.
 	// This lets the engine and projects use ANSI escape codes to color text just like on macOS and Linux.

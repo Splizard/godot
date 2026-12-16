@@ -910,7 +910,12 @@ def configure_mingw(env: "SConsEnvironment"):
     if env["sdl"]:
         env.Append(CPPDEFINES=["SDL_ENABLED"])
 
-    if env["d3d12"]:
+    if env["d3d12"] and env["xbox"]:
+        # (the shader compiler is part of the engine, and the library the console's: see drivers/d3d12/xbox.)
+        env.AppendUnique(CPPDEFINES=["D3D12_ENABLED"])
+        env.Append(LIBS=["dxguid"])
+        env["use_pix"] = False
+    elif env["d3d12"]:
         if env["use_llvm"]:
             check_d3d12_installed(env, env["arch"] + "-llvm")
         else:
@@ -980,6 +985,12 @@ def configure(env: "SConsEnvironment"):
 
     if env["prefer_high_performance_gpu"]:
         env.Append(CPPDEFINES=["ENABLE_PREFER_HIGH_PERFORMANCE_GPU"])
+
+    if env["xbox"]:
+        # (the console has Direct3D 12 alone.)
+        env["vulkan"] = False
+        env["opengl3"] = False
+        env["angle"] = False
 
     env.msvc = "mingw" not in env["TOOLS"]
     if env.msvc:

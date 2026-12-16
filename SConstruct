@@ -773,6 +773,8 @@ if env["agc_shader_container"]:
 # runs. (An editor for Windows that is built with the driver has a container
 # with the driver, whose compiler is a library built apart: see mesa_libs.)
 xbox = env.get("xbox", False)
+if xbox:
+    env.Append(CPPDEFINES=["XBOX_ENABLED"])
 env["d3d12_shader_container"] = (
     env["d3d12_shader_container"]
     and not env.msvc

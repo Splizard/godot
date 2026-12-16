@@ -40,6 +40,11 @@
 GODOT_GCC_WARNING_PUSH_AND_IGNORE("-Wnon-virtual-dtor")
 GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Wnon-virtual-dtor")
 
+#ifdef XBOX_ENABLED
+// (in the place of the d3d12.h that the next one includes.)
+#include "drivers/d3d12/xbox/d3d12_xbox.gen.h" // IWYU pragma: export.
+#endif
+
 #include <thirdparty/directx_headers/include/directx/d3dx12.h> // IWYU pragma: export.
 
 GODOT_GCC_WARNING_POP

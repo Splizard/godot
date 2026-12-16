@@ -941,6 +941,7 @@ RDD::BufferID RenderingDeviceDriverD3D12::buffer_create(uint64_t p_size, BitFiel
 	ComPtr<ID3D12Resource> buffer;
 	ComPtr<D3D12MA::Allocation> allocation;
 	HRESULT res;
+#ifndef XBOX_ENABLED // (its allocator has only the first version of the device, see drivers/d3d12/xbox.)
 	if (barrier_capabilities.enhanced_barriers_supported) {
 		res = allocator->CreateResource3(
 				&allocation_desc,
@@ -952,6 +953,9 @@ RDD::BufferID RenderingDeviceDriverD3D12::buffer_create(uint64_t p_size, BitFiel
 				allocation.GetAddressOf(),
 				IID_PPV_ARGS(buffer.GetAddressOf()));
 	} else {
+#else
+	{
+#endif
 		res = allocator->CreateResource(
 				&allocation_desc,
 				reinterpret_cast<const D3D12_RESOURCE_DESC *>(&resource_desc),
@@ -1404,6 +1408,13 @@ bool RenderingDeviceDriverD3D12::_unordered_access_supported_by_format(DataForma
 }
 
 RDD::TextureSamples RenderingDeviceDriverD3D12::texture_get_nearest_supported_samples(const TextureFormat &p_format) {
+#ifdef XBOX_ENABLED
+	if (xbox_emulated) {
+		// (what has more samples could be drawn to, and then not resolved.)
+		return TEXTURE_SAMPLES_1;
+	}
+#endif
+
 	bool depth_stencil = p_format.usage_bits & TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
 	bool unordered_access = (p_format.usage_bits & TEXTURE_USAGE_STORAGE_BIT) || (!(p_format.usage_bits & TEXTURE_USAGE_COLOR_ATTACHMENT_BIT) && (p_format.usage_bits & TEXTURE_USAGE_CAN_COPY_TO_BIT) && _unordered_access_supported_by_format(p_format.format));
 	if (unordered_access) {
@@ -1529,8 +1540,19 @@ RDD::TextureID RenderingDeviceDriverD3D12::texture_create(const TextureFormat &p
 	static const FLOAT black[4] = {};
 	D3D12_CLEAR_VALUE clear_value = CD3DX12_CLEAR_VALUE(RD_TO_D3D12_FORMAT[p_format.format].general_format, black);
 	D3D12_CLEAR_VALUE *clear_value_ptr = (resource_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) ? &clear_value : nullptr;
+#ifdef XBOX_ENABLED
+	if (xbox_emulated && clear_value_ptr == nullptr && (resource_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) {
+		// (so that it can be cleared as a target, if not as what a shader writes to.)
+		D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+		support.Format = RD_TO_D3D12_FORMAT[p_format.format].general_format;
+		if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) && (support.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET)) {
+			resource_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		}
+	}
+#endif
 	{
 		HRESULT res = E_FAIL;
+#ifndef XBOX_ENABLED
 		if (barrier_capabilities.enhanced_barriers_supported || (cross_family_sharing && relaxed_casting_available)) {
 			// Create with undefined layout if enhanced barriers are supported. Leave as common otherwise for interop with legacy barriers.
 			D3D12_BARRIER_LAYOUT initial_layout = barrier_capabilities.enhanced_barriers_supported ? D3D12_BARRIER_LAYOUT_UNDEFINED : D3D12_BARRIER_LAYOUT_COMMON;
@@ -1545,6 +1567,9 @@ RDD::TextureID RenderingDeviceDriverD3D12::texture_create(const TextureFormat &p
 					IID_PPV_ARGS(main_texture.GetAddressOf()));
 			initial_state = D3D12_RESOURCE_STATE_COMMON;
 		} else {
+#else
+		{
+#endif
 			res = allocator->CreateResource(
 					&allocation_desc,
 					(D3D12_RESOURCE_DESC *)&resource_desc,
@@ -2776,9 +2801,11 @@ RDD::CommandBufferID RenderingDeviceDriverD3D12::command_buffer_create(CommandPo
 	cmd_buf_info->cmd_allocator = cmd_allocator;
 	cmd_buf_info->cmd_list = cmd_list;
 
+#ifndef XBOX_ENABLED // (where the console has what these have is not known, see _check_capabilities.)
 	cmd_list->QueryInterface(cmd_buf_info->cmd_list_1.GetAddressOf());
 	cmd_list->QueryInterface(cmd_buf_info->cmd_list_5.GetAddressOf());
 	cmd_list->QueryInterface(cmd_buf_info->cmd_list_7.GetAddressOf());
+#endif
 
 	cmd_buf_info->uav_alloc = uav_alloc;
 	cmd_buf_info->rtv_alloc = rtv_alloc;
@@ -2985,6 +3012,11 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		swap_chain_desc.Width = surface->width;
 		swap_chain_desc.Height = surface->height;
 
+#ifdef XBOX_ENABLED
+		swap_chain->d3d_swap_chain.Attach(memnew(XboxSwapChain(device.Get(), command_queue->d3d_queue.Get())));
+		res = swap_chain->d3d_swap_chain->initialize(swap_chain_desc);
+		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+#else
 		ComPtr<IDXGISwapChain1> swap_chain_1;
 		if (create_for_composition) {
 			res = context_driver->dxgi_factory_get()->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
@@ -3007,6 +3039,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 
 		res = context_driver->dxgi_factory_get()->MakeWindowAssociation(surface->hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+#endif
 	}
 
 	if (swap_chain->color_space != new_color_space) {
@@ -3494,17 +3527,22 @@ RDD::ShaderID RenderingDeviceDriverD3D12::shader_create_from_container(const Ref
 		}
 	}
 
+	HRESULT res;
+#ifndef XBOX_ENABLED // (the console makes no such thing, and nothing reads what this one has.)
 	PFN_D3D12_CREATE_ROOT_SIGNATURE_DESERIALIZER d3d_D3D12CreateRootSignatureDeserializer = (PFN_D3D12_CREATE_ROOT_SIGNATURE_DESERIALIZER)(void *)GetProcAddress(context_driver->lib_d3d12, "D3D12CreateRootSignatureDeserializer");
 	ERR_FAIL_NULL_V(d3d_D3D12CreateRootSignatureDeserializer, ShaderID());
 
-	HRESULT res = d3d_D3D12CreateRootSignatureDeserializer(shader_refl_d3d12.root_signature_bytes.ptr(), shader_refl_d3d12.root_signature_bytes.size(), IID_PPV_ARGS(shader_info_in.root_signature_deserializer.GetAddressOf()));
+	res = d3d_D3D12CreateRootSignatureDeserializer(shader_refl_d3d12.root_signature_bytes.ptr(), shader_refl_d3d12.root_signature_bytes.size(), IID_PPV_ARGS(shader_info_in.root_signature_deserializer.GetAddressOf()));
 	ERR_FAIL_COND_V_MSG(!SUCCEEDED(res), ShaderID(), "D3D12CreateRootSignatureDeserializer failed with error " + vformat("0x%08ux", (uint64_t)res) + ".");
+#endif
 
 	ComPtr<ID3D12RootSignature> root_signature;
 	res = device->CreateRootSignature(0, shader_refl_d3d12.root_signature_bytes.ptr(), shader_refl_d3d12.root_signature_bytes.size(), IID_PPV_ARGS(shader_info_in.root_signature.GetAddressOf()));
 	ERR_FAIL_COND_V_MSG(!SUCCEEDED(res), ShaderID(), "CreateRootSignature failed with error " + vformat("0x%08ux", (uint64_t)res) + ".");
 
-	shader_info_in.root_signature_desc = shader_info_in.root_signature_deserializer->GetRootSignatureDesc();
+	if (shader_info_in.root_signature_deserializer) {
+		shader_info_in.root_signature_desc = shader_info_in.root_signature_deserializer->GetRootSignatureDesc();
+	}
 	shader_info_in.root_signature_crc = shader_refl_d3d12.root_signature_crc;
 
 	// Bookkeep.
@@ -4011,6 +4049,13 @@ RenderingDeviceDriverD3D12::DescriptorHeap::Allocation RenderingDeviceDriverD3D1
 }
 
 void RenderingDeviceDriverD3D12::command_clear_buffer(CommandBufferID p_cmd_buffer, BufferID p_buffer, uint64_t p_offset, uint64_t p_size) {
+#ifdef XBOX_ENABLED
+	if (xbox_emulated) {
+		_xbox_clear_buffer_by_copies(p_cmd_buffer, p_buffer, p_offset, p_size);
+		return;
+	}
+#endif
+
 	_command_check_descriptor_sets(p_cmd_buffer);
 
 	CommandBufferInfo *cmd_buf_info = (CommandBufferInfo *)p_cmd_buffer.id;
@@ -5577,7 +5622,9 @@ RDD::PipelineID RenderingDeviceDriverD3D12::render_pipeline_create(
 	};
 
 	ComPtr<ID3D12Device2> device_2;
+#ifndef XBOX_ENABLED
 	device->QueryInterface(device_2.GetAddressOf());
+#endif
 	ComPtr<ID3D12PipelineState> pso;
 	HRESULT res = E_FAIL;
 	if (device_2) {
@@ -5720,7 +5767,9 @@ RDD::PipelineID RenderingDeviceDriverD3D12::compute_pipeline_create(ShaderID p_s
 	};
 
 	ComPtr<ID3D12Device2> device_2;
+#ifndef XBOX_ENABLED
 	device->QueryInterface(device_2.GetAddressOf());
+#endif
 	ComPtr<ID3D12PipelineState> pso;
 	HRESULT res = E_FAIL;
 	if (device_2) {
@@ -6226,6 +6275,39 @@ bool RenderingDeviceDriverD3D12::is_in_developer_mode() {
 	return (value != 0);
 }
 
+#ifdef XBOX_ENABLED
+Error RenderingDeviceDriverD3D12::_initialize_device() {
+	HRESULT res = xbox_create_device(context_driver->lib_d3d12, device.GetAddressOf());
+	ERR_FAIL_COND_V_MSG(!SUCCEEDED(res), ERR_CANT_CREATE, "D3D12XboxCreateDevice failed with error " + vformat("0x%08ux", (uint64_t)res) + ".");
+
+	xbox_emulated = xbox_is_emulated(context_driver->lib_d3d12);
+	if (xbox_emulated) {
+		print_verbose("D3D12: The console is an emulated one: there is no MSAA, indirect draws and dispatches do nothing, and GPU times are zero.");
+
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+		CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(XBOX_ZEROES_SIZE);
+		res = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(xbox_zeroes.GetAddressOf()));
+		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+		void *zeroes = nullptr;
+		res = xbox_zeroes->Map(0, nullptr, &zeroes);
+		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
+		memset(zeroes, 0, XBOX_ZEROES_SIZE);
+		xbox_zeroes->Unmap(0, nullptr);
+	}
+	return OK;
+}
+
+void RenderingDeviceDriverD3D12::_xbox_clear_buffer_by_copies(CommandBufferID p_cmd_buffer, BufferID p_buffer, uint64_t p_offset, uint64_t p_size) {
+	CommandBufferInfo *cmd_buf_info = (CommandBufferInfo *)p_cmd_buffer.id;
+	BufferInfo *buf_info = (BufferInfo *)p_buffer.id;
+	_resource_transition_batch(cmd_buf_info, buf_info, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST);
+	_resource_transitions_flush(cmd_buf_info);
+	for (uint64_t done = 0; done < p_size; done += XBOX_ZEROES_SIZE) {
+		cmd_buf_info->cmd_list->CopyBufferRegion(buf_info->resource, p_offset + done, xbox_zeroes.Get(), 0, MIN(p_size - done, XBOX_ZEROES_SIZE));
+	}
+}
+#else
 Error RenderingDeviceDriverD3D12::_initialize_device() {
 	HRESULT res;
 
@@ -6330,6 +6412,7 @@ Error RenderingDeviceDriverD3D12::_initialize_device() {
 
 	return OK;
 }
+#endif // XBOX_ENABLED
 
 Error RenderingDeviceDriverD3D12::_check_capabilities() {
 	// Check feature levels.
@@ -6471,6 +6554,17 @@ Error RenderingDeviceDriverD3D12::_check_capabilities() {
 	if (SUCCEEDED(res)) {
 		sampler_capabilities.aniso_filter_with_point_mip_supported = options19.AnisoFilterWithPointMipSupported;
 	}
+
+#ifdef XBOX_ENABLED
+	// Not what needs the later versions of the interfaces: the GPU has it, but
+	// where the console's have the methods for it is not known.
+	// TODO(xbox): Have these, with the console's own header.
+	misc_features_support.depth_bounds_supported = false;
+	barrier_capabilities.enhanced_barriers_supported = false;
+	format_capabilities.relaxed_casting_supported = false;
+	fsr_capabilities = FragmentShadingRateCapabilities();
+	multiview_capabilities = MultiviewCapabilities();
+#endif
 
 	if (fsr_capabilities.pipeline_supported || fsr_capabilities.primitive_supported || fsr_capabilities.attachment_supported) {
 		print_verbose("- D3D12 Variable Rate Shading supported:");

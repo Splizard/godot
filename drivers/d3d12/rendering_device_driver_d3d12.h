@@ -39,6 +39,10 @@
 #include "servers/rendering/rendering_device_driver.h"
 
 #include <drivers/d3d12/godot_d3dx12.h>
+
+#ifdef XBOX_ENABLED
+#include "drivers/d3d12/xbox/xbox_graphics.h"
+#endif
 #include <wrl/client.h>
 
 #ifdef DEV_ENABLED
@@ -120,6 +124,13 @@ class RenderingDeviceDriverD3D12 : public RenderingDeviceDriver {
 	RenderingContextDriver::Device context_device;
 	Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
 	Microsoft::WRL::ComPtr<ID3D12Device> device;
+#ifdef XBOX_ENABLED
+	// What the emulator of the console lacks is made up for: see xbox_is_emulated.
+	static constexpr uint64_t XBOX_ZEROES_SIZE = 1 << 20;
+	bool xbox_emulated = false;
+	Microsoft::WRL::ComPtr<ID3D12Resource> xbox_zeroes;
+	void _xbox_clear_buffer_by_copies(CommandBufferID p_cmd_buffer, BufferID p_buffer, uint64_t p_offset, uint64_t p_size);
+#endif
 	DeviceLimits device_limits;
 	RDD::Capabilities device_capabilities;
 	uint32_t feature_level = 0; // Major * 10 + minor.
@@ -549,7 +560,11 @@ private:
 	/********************/
 
 	struct SwapChain {
+#ifdef XBOX_ENABLED
+		Microsoft::WRL::ComPtr<XboxSwapChain> d3d_swap_chain;
+#else
 		Microsoft::WRL::ComPtr<IDXGISwapChain3> d3d_swap_chain;
+#endif
 		RenderingContextDriver::SurfaceID surface = RenderingContextDriver::SurfaceID();
 		UINT present_flags = 0;
 		UINT sync_interval = 1;
