@@ -597,7 +597,11 @@ Error OS_Windows::get_dynamic_library_symbol_handle(void *p_library_handle, cons
 }
 
 String OS_Windows::get_name() const {
+#ifdef XBOX_ENABLED
+	return "Xbox";
+#else
 	return "Windows";
+#endif
 }
 
 String OS_Windows::get_distribution_name() const {
@@ -2599,9 +2603,15 @@ bool OS_Windows::_check_internal_feature_support(const String &p_feature) {
 	if (p_feature == "system_fonts") {
 		return dwrite_init;
 	}
+#ifdef XBOX_ENABLED
+	if (p_feature == "console") {
+		return true;
+	}
+#else
 	if (p_feature == "pc") {
 		return true;
 	}
+#endif
 
 	return false;
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="EditorExportPlatformXbox" inherits="EditorExportPlatformConsole" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Exporter for the Xbox Series X and Series S.
+	</brief_description>
+	<description>
+		An export is the project's pack alone (a [code].pck[/code] or a [code].zip[/code]): the program that reads it is linked with the console's toolchain, outside of the editor. That program is the engine for Windows, built with [code]xbox=yes[/code], which has the features [code]xbox[/code] and [code]console[/code] in place of [code]windows[/code] and [code]pc[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="texture_format/etc2_astc" type="bool" setter="" getter="">
+			If [code]true[/code], project textures are exported in the ETC2/ASTC format.
+		</member>
+		<member name="texture_format/s3tc_bptc" type="bool" setter="" getter="">
+			If [code]true[/code], project textures are exported in the S3TC/BPTC format.
+		</member>
+	</members>
+</class>

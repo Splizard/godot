@@ -252,6 +252,8 @@ def get_opts():
         BoolVariable(
             "prefer_high_performance_gpu", "Prefer high-performance GPU on NVIDIA Optimus/AMD PowerXpress systems", True
         ),
+        # A title for the console is a program for Windows, see platform/xbox.
+        BoolVariable("xbox", "Be the engine of a title for the Xbox Series consoles", False),
     ]
 
 
