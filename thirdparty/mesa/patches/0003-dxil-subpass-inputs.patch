@@ -1,0 +1,59 @@
+--- a/src/microsoft/spirv_to_dxil/dxil_spirv_nir.c
++++ b/src/microsoft/spirv_to_dxil/dxil_spirv_nir.c
+@@ -915,6 +915,46 @@ merge_ubos_and_ssbos(nir_shader *nir)
+    return progress;
+ }
+ 
++/* nir_lower_input_attachments leaves the variable of a subpass input an image
++ * (which would be an UAV), though it is only read as a texture from there on.
++ * nir_lower_readonly_images_to_tex makes it a texture, but along with every
++ * image that is declared read-only, which the caller may not want.
++ */
++static const struct glsl_type *
++texture_type_of_image(const struct glsl_type *type)
++{
++   if (glsl_type_is_array(type))
++      return glsl_array_type(texture_type_of_image(glsl_get_array_element(type)),
++                             glsl_get_length(type), 0);
++   return glsl_texture_type(glsl_get_sampler_dim(type), glsl_sampler_type_is_array(type),
++                            glsl_get_sampler_result_type(type));
++}
++
++static bool
++lower_input_attachment_var(nir_builder *b, nir_tex_instr *tex, void *data)
++{
++   int index = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++   if (index < 0)
++      return false;
++
++   bool progress = false;
++   for (nir_deref_instr *deref = nir_src_as_deref(tex->src[index].src); deref;
++        deref = nir_deref_instr_parent(deref)) {
++      if (!glsl_type_is_image(glsl_without_array(deref->type)))
++         break;
++      deref->type = texture_type_of_image(deref->type);
++      deref->modes = nir_var_uniform;
++      if (deref->deref_type == nir_deref_type_var &&
++          glsl_type_is_image(glsl_without_array(deref->var->type))) {
++         deref->var->type = texture_type_of_image(deref->var->type);
++         deref->var->data.mode = nir_var_uniform;
++         memset(&deref->var->data.sampler, 0, sizeof(deref->var->data.sampler));
++      }
++      progress = true;
++   }
++   return progress;
++}
++
+ void
+ dxil_spirv_nir_passes(nir_shader *nir,
+                       const struct dxil_spirv_runtime_conf *conf,
+@@ -1120,6 +1160,9 @@ dxil_spirv_nir_passes(nir_shader *nir,
+ 
+    if (conf->declared_read_only_images_as_srvs)
+       NIR_PASS(_, nir, nir_lower_readonly_images_to_tex, true);
++   else if (nir->info.stage == MESA_SHADER_FRAGMENT)
++      NIR_PASS(_, nir, nir_shader_tex_pass, lower_input_attachment_var,
++                 nir_metadata_all, NULL);
+    nir_lower_tex_options lower_tex_options = {
+       .lower_txp = UINT32_MAX,
+       .lower_invalid_implicit_lod = true,

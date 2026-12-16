@@ -758,6 +758,7 @@ Patches:
 - `0002-dxil-for-godot.patch`: what the NIR libraries that the Windows editor links are patched to do (bindings are
   numbered by set and binding, and what is patched into a compiled shader is reported to `GodotNirCallbacks`: see
   `drivers/d3d12/d3d12_godot_nir_bridge.h`), and no settings from the environment and no dumps
+- `0003-dxil-subpass-inputs.patch`: a subpass input is a texture in DXIL too where read-only images are not made ones
 
 
 ## meshoptimizer
