@@ -64,6 +64,7 @@
 
 void Trail3D::init_shaders() {
 	billboard_additive_shader.instantiate();
+	billboard_additive_shader->set_made_by_engine(true);
 	billboard_additive_shader->set_code(R"(
 shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
@@ -91,6 +92,7 @@ void fragment() {
 }
 )");
 	billboard_shader.instantiate();
+	billboard_shader->set_made_by_engine(true);
 	billboard_shader->set_code(R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, unshaded, cull_disabled;
@@ -118,6 +120,7 @@ void fragment() {
 }
 )");
 	local_additive_shader.instantiate();
+	local_additive_shader->set_made_by_engine(true);
 	local_additive_shader->set_code(R"(
 shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
@@ -128,6 +131,7 @@ void fragment() {
 }
 )");
 	local_shader.instantiate();
+	local_shader->set_made_by_engine(true);
 	local_shader->set_code(R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, unshaded, cull_disabled;

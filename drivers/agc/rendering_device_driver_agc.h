@@ -35,6 +35,7 @@
 #include "rendering_shader_container_agc.h"
 
 #include "core/os/mutex.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -52,8 +53,10 @@ class RenderingContextDriverAGC;
 // the tables of descriptors, the registers and the commands of a draw are
 // made here as that driver makes them.
 //
-// It draws to colour and depth targets of one sample. Compute, more samples than one, queries and the copies that the GPU would
-// do are not there yet: each says what it is to do beside "TODO(agc)".
+// It draws to colour and depth targets of one sample, runs compute shaders,
+// and has the GPU copy and fill memory in the order of its other commands.
+// More samples than one and queries are not there yet: each says what it is
+// to do beside "TODO(agc)".
 class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 	GDSOFTCLASS(RenderingDeviceDriverAGC, RenderingDeviceDriver);
 
@@ -240,6 +243,7 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		const AGCShaderLayout *layout = nullptr;
 		StageInfo vertex;
 		StageInfo pixel;
+		StageInfo compute;
 		// By which attributes are fetched (a bit each) and which of them once
 		// for an instance (a bit each, 32 further up).
 		HashMap<uint64_t, VertexProgram *> vertex_programs;
@@ -269,6 +273,11 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 			uint32_t index = 0;
 		};
 		LocalVector<Dynamic> dynamics;
+#ifdef PS5_EMULATOR_ENABLED
+		// (one with a texture that an emulator cannot give a compute shader:
+		// see emulator_lacks_storage_format.)
+		bool emulator_lacks = false;
+#endif
 	};
 
 	/******************/
@@ -357,6 +366,13 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		uint32_t push_constants[MAX_PUSH_CONSTANT_WORDS] = {};
 		bool push_constants_changed = false;
 
+		// The same of what computes, which has registers of its own.
+		const PipelineInfo *compute_pipeline = nullptr;
+		bool compute_pipeline_changed = false;
+		BoundSet compute_sets[AGC_SHADER_MAX_SETS];
+		bool compute_sets_changed = false;
+		bool compute_push_constants_changed = false;
+
 		struct BoundVertexBuffer {
 			const BufferInfo *buffer = nullptr;
 			uint64_t offset = 0;
@@ -378,6 +394,9 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		bool scissor_set = false;
 		// Whether the GPU was given the stream's words, which it may yet read.
 		bool submitted = false;
+		// What the GPU is to be done with before a command that follows may
+		// read what earlier commands wrote (of SyncBits): see _write_sync.
+		uint32_t sync = 0;
 		// The render pass that is being recorded.
 		const RenderPassInfo *render_pass = nullptr;
 		const FramebufferInfo *framebuffer = nullptr;
@@ -385,13 +404,73 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 		Rect2i render_area;
 	};
 
+	// What a command leaves the GPU yet to do, which is to be done before
+	// another command (or the program) reads what it wrote.
+	enum SyncBits {
+		// Colour and depth targets were drawn to: the GPU holds back some of
+		// what it draws.
+		SYNC_COLOR = 1 << 0,
+		SYNC_DEPTH = 1 << 1,
+		// Compute shaders were started.
+		SYNC_COMPUTE = 1 << 2,
+		// Memory that shaders read was written: what their caches have of it
+		// is old.
+		SYNC_READERS = 1 << 3,
+		// The program is to read what the GPU wrote: it is to be in memory.
+		SYNC_MEMORY = 1 << 4,
+	};
+
+	// Words that the GPU writes to as it gets through its commands: how many
+	// submissions it has got to the end of (see fence_wait), and the number
+	// of the last flush of its targets that is done (see _write_sync).
+	enum {
+		LABEL_SUBMITTED,
+		LABEL_FLUSHED,
+		LABEL_MAX,
+	};
+	uint32_t *labels = nullptr;
+	uint64_t labels_bytes = 0;
+	// (the numbers that were last given out for each.)
+	uint32_t submissions = 0;
+	SafeNumeric<uint32_t> flushes;
+	Mutex submit_mutex;
+
+	struct FenceInfo {
+		// The submission that the fence was given with: it has been run when
+		// the GPU has written this number or a later one to its label.
+		uint32_t submission = 0;
+	};
+
+	// Writes the commands that have the GPU done with what the command
+	// buffer's earlier commands left it to do (CommandBufferInfo::sync).
+	void _write_sync(CommandBufferInfo *p_command_buffer);
+
+	// A piece of memory that the GPU is to copy to or fill, when it gets to
+	// the command.
+	struct MemoryWrite {
+		uint64_t destination = 0;
+		// Where it is copied from, or (p_fill) the word it is filled with.
+		uint64_t source = 0;
+		uint64_t bytes = 0;
+		bool fill = false;
+	};
+	// Writes the commands that do p_writes, in their order, after what the
+	// GPU had yet to do and before anything that follows.
+	void _write_memory(CommandBufferInfo *p_command_buffer, const LocalVector<MemoryWrite> &p_writes);
+	// Adds to r_writes the copy of p_rows rows of p_row_bytes from p_source
+	// to p_destination, which have their rows this far apart. p_whole says
+	// that nothing is between the rows but what is no texel's, in both.
+	static void _copy_rows(LocalVector<MemoryWrite> &r_writes, const uint8_t *p_destination, uint64_t p_destination_pitch, const uint8_t *p_source, uint64_t p_source_pitch, uint64_t p_row_bytes, uint32_t p_rows, bool p_whole);
+
 	// The memory of a stream that the GPU was given, which is kept until the
 	// GPU has surely read it.
 	struct RetiredStream {
 		uint8_t *memory = nullptr;
 		uint64_t bytes = 0;
-		// (the segment it was last given in.)
+		// (the segment it was last given in, and the last submission that
+		// there had been then: the GPU has read it when it has got past both.)
 		uint64_t segment = 0;
+		uint32_t submission = 0;
 	};
 	LocalVector<RetiredStream> retired_streams;
 	Mutex retired_mutex;
@@ -411,9 +490,18 @@ class RenderingDeviceDriverAGC : public RenderingDeviceDriver {
 	// power of two, 256 at most), that lasts until the command buffer is reset
 	// and its commands have been read: nullptr when there is none.
 	uint8_t *_transient_allocate(CommandBufferInfo *p_command_buffer, uint64_t p_bytes, uint64_t p_alignment);
+	// Gives each of p_count stages (nullptr for one that is not there) the
+	// tables of the sets in p_sets that it reads, in the registers that start
+	// at p_registers for it, and its words of the push constants: false when
+	// there was no memory for what they are given.
+	bool _write_sets(CommandBufferInfo *p_command_buffer, const PipelineInfo *p_pipeline, const StageInfo *const *p_stages, const uint32_t *p_registers, uint32_t p_count, const CommandBufferInfo::BoundSet *p_sets);
+	bool _write_push_constants(CommandBufferInfo *p_command_buffer, const PipelineInfo *p_pipeline, const StageInfo *const *p_stages, const uint32_t *p_registers, uint32_t p_count);
 	// Gives the GPU what has changed of what is bound, before a draw: false
 	// when there is nothing to draw with.
 	bool _write_bindings(CommandBufferInfo *p_command_buffer, uint32_t p_base_vertex, uint32_t p_first_instance);
+	// The same before the compute shader is run, and r_initiator is what the
+	// packet that runs it ends with.
+	bool _write_compute_bindings(CommandBufferInfo *p_command_buffer, uint32_t &r_initiator);
 
 	/********************/
 	/**** SWAP CHAIN ****/

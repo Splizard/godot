@@ -163,9 +163,29 @@ static bool color_target_format(RDD::DataFormat p_format, PM4ColorFormat &r_form
 			r_format = PM4_COLOR_10_11_11;
 			r_numbers = PM4_NUMBER_FLOAT;
 			return true;
+		// The integer ones. (a pixel shader is compiled to write floats to
+		// every target, so what one writes to these is not right yet: they
+		// are cleared, and what is drawn to them by a shader that writes
+		// nothing else than zeros and ones is as it was meant.)
+		// TODO(agc): Pixel shaders that write integers, compiled for a target of them.
+		case RDD::DATA_FORMAT_R8_UINT:
+			r_format = PM4_COLOR_8;
+			r_numbers = PM4_NUMBER_UINT;
+			return true;
+		case RDD::DATA_FORMAT_R16_UINT:
+			r_format = PM4_COLOR_16;
+			r_numbers = PM4_NUMBER_UINT;
+			return true;
+		case RDD::DATA_FORMAT_R32_UINT:
+			r_format = PM4_COLOR_32;
+			r_numbers = PM4_NUMBER_UINT;
+			return true;
+		case RDD::DATA_FORMAT_R8G8B8A8_UINT:
+			r_format = PM4_COLOR_8_8_8_8;
+			r_numbers = PM4_NUMBER_UINT;
+			return true;
 		default:
-			// TODO(agc): The rest of the formats that the GPU draws to, with
-			// the integer ones (which a pixel shader gives integers to).
+			// TODO(agc): The rest of the formats that the GPU draws to.
 			return false;
 	}
 }
@@ -604,6 +624,10 @@ Error RenderingDeviceDriverAGC::initialize(uint32_t p_device_index, uint32_t p_f
 	// what a frame used, and a frame more.)
 	retired_segments = p_frame_count + 1;
 
+	labels = (uint32_t *)_memory_allocate(LABEL_MAX * sizeof(uint32_t), Memory::GRANULARITY, &labels_bytes);
+	ERR_FAIL_NULL_V_MSG(labels, ERR_OUT_OF_MEMORY, "The console has no memory for what its GPU tells the driver.");
+	memset(labels, 0, LABEL_MAX * sizeof(uint32_t));
+
 	clear_vertex_shader_created = agc_shader_create(&clear_vertex_shader, AGC_SHADER_VERTEX, clear_vertex_code, sizeof(clear_vertex_code));
 	if (!clear_vertex_shader_created) {
 		ERR_PRINT("The console did not take the shader that render targets are cleared with.");
@@ -793,8 +817,15 @@ void RenderingDeviceDriverAGC::_texture_layout(TextureInfo *p_texture) const {
 	// PITCH_BYTES, the smallest level of detail first and the largest last,
 	// with nothing between them. A 3D texture is as many layers as it is deep,
 	// and a smaller level of it uses the first of them.
+	// The room that a level has is that of the largest level's texels (or
+	// blocks of them) halved and rounded up, which is a row and a column more
+	// than the level has where a size is odd (Mesa's GetMipSize): a texture
+	// whose sizes are not powers of two had its levels elsewhere than the GPU
+	// reads them without it.
 	// TODO(agc): The GPU's arrangements in tiles, which it samples faster.
 	uint32_t pitch_units = MAX(PITCH_BYTES / MAX(unit_bytes, 1u), 1u);
+	uint32_t units = (MAX(format.width, 1u) + block_width - 1) / block_width;
+	uint32_t unit_rows = (MAX(format.height, 1u) + block_height - 1) / block_height;
 	p_texture->levels.resize(MAX(format.mipmaps, 1u));
 	uint64_t offset = 0;
 	for (uint32_t i = p_texture->levels.size(); i-- > 0;) {
@@ -802,11 +833,11 @@ void RenderingDeviceDriverAGC::_texture_layout(TextureInfo *p_texture) const {
 		level.width = MAX(format.width >> i, 1u);
 		level.height = MAX(format.height >> i, 1u);
 		level.depth = MAX(format.depth >> i, 1u);
-		uint32_t units = (level.width + block_width - 1) / block_width;
-		level.row_pitch = (uint32_t)align_up(units, pitch_units) * unit_bytes * samples;
+		uint32_t round = (1u << i) - 1;
+		level.row_pitch = (uint32_t)align_up((units + round) >> i, pitch_units) * unit_bytes * samples;
 		level.rows = (level.height + block_height - 1) / block_height;
 		level.offset = offset;
-		level.bytes = (uint64_t)level.row_pitch * level.rows;
+		level.bytes = (uint64_t)level.row_pitch * ((unit_rows + round) >> i);
 		offset += level.bytes;
 	}
 	p_texture->layer_bytes = offset;
@@ -901,7 +932,13 @@ void RenderingDeviceDriverAGC::_texture_descriptor(const TextureInfo *p_texture,
 		depth = MAX(format.depth, 1u) - 1;
 		first_layer = 0;
 	} else if (kind == 11 && format.texture_type == TEXTURE_TYPE_CUBE_ARRAY) {
+#ifdef PS5_EMULATOR_ENABLED
+		// (an emulator makes a picture of as many layers as this says, where
+		// the GPU is told how many cubes there are.)
+		depth = last_layer;
+#else
 		depth = MAX(p_texture->layers / 6, 1u) - 1;
+#endif
 	} else {
 		// (a part of a texture that has layers is layers of it, if only one.)
 		if ((kind == 8 || kind == 9) && format.array_layers > 1) {
@@ -921,17 +958,24 @@ void RenderingDeviceDriverAGC::_texture_descriptor(const TextureInfo *p_texture,
 	r_words[2] = (width >> 2) | (height << 14) | (1u << 31);
 #ifdef PS5_EMULATOR_ENABLED
 	// (an emulator takes the last bit, which Mesa sets for this GPU, as one
-	// that a texture of depth must not have.)
-	if (p_texture->tile_mode == PM4_TILE_DEPTH) {
+	// that a texture of depth, or one that a shader writes, must not have.)
+	if (p_texture->tile_mode == PM4_TILE_DEPTH || p_storage) {
 		r_words[2] &= ~(1u << 31);
 	}
 #endif
 	r_words[3] = selection[0] | (selection[1] << 3) | (selection[2] << 6) | (selection[3] << 9) | (first_level << 12) | (last_level << 16) | ((uint32_t)p_texture->tile_mode << 20) | (kind << 28);
 	// (which of the format's components a border's colour is given in the
 	// order of: blue first, or as they are.)
+#ifdef PS5_EMULATOR_ENABLED
+	// (an emulator has a texture that a shader writes say nothing of it.)
+	if (blue_first && !p_storage) {
+		r_words[3] |= 2u << 25;
+	}
+#else
 	if (blue_first) {
 		r_words[3] |= 2u << 25;
 	}
+#endif
 	r_words[4] = depth | (first_layer << 16);
 	r_words[5] = ((p_texture->levels.size() - 1) << 4) | (4u << 20);
 }
@@ -956,7 +1000,21 @@ RDD::TextureID RenderingDeviceDriverAGC::texture_create(const TextureFormat &p_f
 }
 
 RDD::TextureSamples RenderingDeviceDriverAGC::texture_get_nearest_supported_samples(const TextureFormat &p_format) {
-	// TODO(agc): More than one sample a texel, once a render target of them can be drawn to and resolved.
+	// One sample a texel is all there is, so the renderers never make a
+	// target of more (a viewport that asks for MSAA is drawn without).
+	// TODO(agc): More samples. A target of them is not one whose rows are in
+	// order (the GPU has none such, and an emulator stops at one), so it
+	// needs the GPU's arrangement in tiles (_texture_layout has only the
+	// screen's and the depth targets'), with the samples of a texel together.
+	// Its samples are averaged into a texture of one sample either by the
+	// GPU's own resolve (the colour control register's mode 3, drawing a
+	// rectangle with the target as the first colour target and the texture as
+	// the second: after Mesa's radv_meta_resolve_hardware_image), which is
+	// only for a texture in tiles like the target's, of the same format, or
+	// by a pixel shader that reads each sample (after Mesa's
+	// radv_meta_resolve_fragment_image), which is code of the GPU's to have
+	// from the shaders' compiler when the engine is built. The shaders are
+	// compiled for one sample a pixel as well (see compiler/README.md).
 	return TEXTURE_SAMPLES_1;
 }
 
@@ -1023,7 +1081,7 @@ void RenderingDeviceDriverAGC::texture_get_copyable_layout(TextureID p_texture, 
 	// (a buffer that a level is copied to or from has the level's own rows,
 	// and those of each slice of a 3D texture after the slice before.)
 	const TextureLevel &level = texture->levels[p_subresource.mipmap];
-	r_layout->size = level.bytes * level.depth;
+	r_layout->size = (uint64_t)level.row_pitch * level.rows * level.depth;
 	r_layout->row_pitch = level.row_pitch;
 }
 
@@ -1056,33 +1114,134 @@ Vector<uint8_t> RenderingDeviceDriverAGC::texture_get_data(TextureID p_texture, 
 	return data;
 }
 
-BitField<RDD::TextureUsageBits> RenderingDeviceDriverAGC::texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) {
-	// TODO(agc): What the GPU does with each format, from a table of them: this is every use that a format of its kind could have.
-	BitField<TextureUsageBits> supported = {};
-	supported.set_flag(TEXTURE_USAGE_SAMPLING_BIT);
-	supported.set_flag(TEXTURE_USAGE_CPU_READ_BIT);
-	supported.set_flag(TEXTURE_USAGE_CAN_UPDATE_BIT);
-	supported.set_flag(TEXTURE_USAGE_CAN_COPY_FROM_BIT);
-	supported.set_flag(TEXTURE_USAGE_CAN_COPY_TO_BIT);
-	uint32_t block_width = 1, block_height = 1;
-	get_compressed_image_format_block_dimensions(p_format, block_width, block_height);
-	if (block_width > 1 || block_height > 1) {
-		return supported;
+#ifdef PS5_EMULATOR_ENABLED
+// An emulator stops at a shader that reads single texels of a format of
+// signed integers, or writes them to one of more than one component, which
+// the GPU has: what computes with such a texture is not run there (the
+// engine's is the signed distance field of a 2D viewport, which stays empty).
+static bool emulator_lacks_storage_format(RDD::DataFormat p_format) {
+	switch (p_format) {
+		case RDD::DATA_FORMAT_R8_SINT:
+		case RDD::DATA_FORMAT_R8G8_SINT:
+		case RDD::DATA_FORMAT_R8G8B8A8_SINT:
+		case RDD::DATA_FORMAT_A8B8G8R8_SINT_PACK32:
+		case RDD::DATA_FORMAT_R16G16_SINT:
+		case RDD::DATA_FORMAT_R16G16B16A16_SINT:
+		case RDD::DATA_FORMAT_R32G32_SINT:
+		case RDD::DATA_FORMAT_R32G32B32A32_SINT:
+			return true;
+		default:
+			return false;
 	}
+}
+#endif
+
+// Whether a compute shader can read and write single texels of a format
+// (after Mesa's radv_is_storage_image_format_supported, for the console's
+// kind of GPU): the formats of 8, 16 and 32 bits a component and the packed
+// ones, as anything but sRGB.
+static bool storage_format(RDD::DataFormat p_format) {
+	switch (p_format) {
+		case RDD::DATA_FORMAT_R8_UNORM:
+		case RDD::DATA_FORMAT_R8_SNORM:
+		case RDD::DATA_FORMAT_R8_UINT:
+		case RDD::DATA_FORMAT_R8_SINT:
+		case RDD::DATA_FORMAT_R8G8_UNORM:
+		case RDD::DATA_FORMAT_R8G8_SNORM:
+		case RDD::DATA_FORMAT_R8G8_UINT:
+		case RDD::DATA_FORMAT_R8G8_SINT:
+		case RDD::DATA_FORMAT_R8G8B8A8_UNORM:
+		case RDD::DATA_FORMAT_R8G8B8A8_SNORM:
+		case RDD::DATA_FORMAT_R8G8B8A8_UINT:
+		case RDD::DATA_FORMAT_R8G8B8A8_SINT:
+		case RDD::DATA_FORMAT_B8G8R8A8_UNORM:
+		case RDD::DATA_FORMAT_A8B8G8R8_UNORM_PACK32:
+		case RDD::DATA_FORMAT_A8B8G8R8_SNORM_PACK32:
+		case RDD::DATA_FORMAT_A8B8G8R8_UINT_PACK32:
+		case RDD::DATA_FORMAT_A8B8G8R8_SINT_PACK32:
+		case RDD::DATA_FORMAT_A2B10G10R10_UNORM_PACK32:
+		case RDD::DATA_FORMAT_A2B10G10R10_UINT_PACK32:
+		case RDD::DATA_FORMAT_R16_UNORM:
+		case RDD::DATA_FORMAT_R16_SNORM:
+		case RDD::DATA_FORMAT_R16_UINT:
+		case RDD::DATA_FORMAT_R16_SINT:
+		case RDD::DATA_FORMAT_R16_SFLOAT:
+		case RDD::DATA_FORMAT_R16G16_UNORM:
+		case RDD::DATA_FORMAT_R16G16_SNORM:
+		case RDD::DATA_FORMAT_R16G16_UINT:
+		case RDD::DATA_FORMAT_R16G16_SINT:
+		case RDD::DATA_FORMAT_R16G16_SFLOAT:
+		case RDD::DATA_FORMAT_R16G16B16A16_UNORM:
+		case RDD::DATA_FORMAT_R16G16B16A16_SNORM:
+		case RDD::DATA_FORMAT_R16G16B16A16_UINT:
+		case RDD::DATA_FORMAT_R16G16B16A16_SINT:
+		case RDD::DATA_FORMAT_R16G16B16A16_SFLOAT:
+		case RDD::DATA_FORMAT_R32_UINT:
+		case RDD::DATA_FORMAT_R32_SINT:
+		case RDD::DATA_FORMAT_R32_SFLOAT:
+		case RDD::DATA_FORMAT_R32G32_UINT:
+		case RDD::DATA_FORMAT_R32G32_SINT:
+		case RDD::DATA_FORMAT_R32G32_SFLOAT:
+		case RDD::DATA_FORMAT_R32G32B32A32_UINT:
+		case RDD::DATA_FORMAT_R32G32B32A32_SINT:
+		case RDD::DATA_FORMAT_R32G32B32A32_SFLOAT:
+		case RDD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32:
+		case RDD::DATA_FORMAT_E5B9G9R9_UFLOAT_PACK32:
+			return true;
+		default:
+			return false;
+	}
+}
+
+BitField<RDD::TextureUsageBits> RenderingDeviceDriverAGC::texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) {
+	// What the GPU does with a format (as Mesa's radv_formats.c has it for the
+	// console's kind of GPU), less what the driver has yet to name for it.
+	BitField<TextureUsageBits> supported = {};
 	if (format_has_depth(p_format) || format_has_stencil(p_format)) {
 		PM4DepthFormat depth_format;
 		uint32_t depth_bytes = 0;
 		bool stencil = false;
 		if (!depth_target_format(p_format, depth_format, depth_bytes, stencil)) {
-			// (the GPU has no depth of 24 bits.)
-			return BitField<TextureUsageBits>();
+			// (the GPU has no depth of 24 bits, and no stencil without depth.)
+			return supported;
 		}
+		supported.set_flag(TEXTURE_USAGE_SAMPLING_BIT);
+		supported.set_flag(TEXTURE_USAGE_CPU_READ_BIT);
+		supported.set_flag(TEXTURE_USAGE_CAN_UPDATE_BIT);
+		supported.set_flag(TEXTURE_USAGE_CAN_COPY_FROM_BIT);
+		supported.set_flag(TEXTURE_USAGE_CAN_COPY_TO_BIT);
 		supported.set_flag(TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-	} else {
+		return supported;
+	}
+
+	// A format that no shader reads is one that the GPU has no texture of:
+	// those of three components (which it has for a vertex's attributes
+	// only), and the compressed ones that are not its own (ETC and ASTC).
+	uint32_t shader_name = 0, components = 0;
+	bool blue_first = false;
+	bool attribute_only = p_format == DATA_FORMAT_R32G32B32_UINT || p_format == DATA_FORMAT_R32G32B32_SINT || p_format == DATA_FORMAT_R32G32B32_SFLOAT;
+	if (!shader_format(p_format, shader_name, components, blue_first) || attribute_only) {
+		return supported;
+	}
+	supported.set_flag(TEXTURE_USAGE_SAMPLING_BIT);
+	supported.set_flag(TEXTURE_USAGE_CPU_READ_BIT);
+	supported.set_flag(TEXTURE_USAGE_CAN_UPDATE_BIT);
+	supported.set_flag(TEXTURE_USAGE_CAN_COPY_FROM_BIT);
+	supported.set_flag(TEXTURE_USAGE_CAN_COPY_TO_BIT);
+
+	PM4ColorFormat color_format;
+	PM4NumberType numbers;
+	PM4ChannelOrder order;
+	if (color_target_format(p_format, color_format, numbers, order)) {
 		supported.set_flag(TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
-		supported.set_flag(TEXTURE_USAGE_STORAGE_BIT);
-		supported.set_flag(TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
 		supported.set_flag(TEXTURE_USAGE_INPUT_ATTACHMENT_BIT);
+	}
+	if (storage_format(p_format)) {
+		supported.set_flag(TEXTURE_USAGE_STORAGE_BIT);
+		// (a shader's atomic operations are on whole words.)
+		if (p_format == DATA_FORMAT_R32_UINT || p_format == DATA_FORMAT_R32_SINT) {
+			supported.set_flag(TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
+		}
 	}
 	return supported;
 }
@@ -1203,26 +1362,114 @@ void RenderingDeviceDriverAGC::command_pipeline_barrier(
 		VectorView<BufferBarrier> p_buffer_barriers,
 		VectorView<TextureBarrier> p_texture_barriers,
 		VectorView<AccelerationStructureBarrier> p_acceleration_structure_barriers) {
-	// TODO(agc): The GPU's caches of a render target are to be written out before it is sampled, which is what a barrier of a texture asks for.
+	// (the driver keeps what the GPU has yet to do before a command reads
+	// what another wrote, and does not need to be told: see _write_sync.)
+}
+
+/**************/
+/**** SYNC ****/
+/**************/
+
+// The GPU runs its commands in order, but not each to its end before the
+// next: a compute shader may be running, and some of what was drawn be held
+// back from memory, when the next command starts, and a shader reads memory
+// through caches that do not know of what was written past them. So a
+// command that writes leaves bits of what the GPU has yet to do
+// (CommandBufferInfo::sync), and one that may read what was written (a render
+// pass, a dispatch, a copy, the end of the command buffer) has it done first,
+// with the packets that Mesa's gfx10_cs_emit_cache_flush writes for the
+// console's kind of GPU. That is more waiting than barriers that name what is
+// read would ask for (the engine gives none: API_TRAIT_HONORS_PIPELINE_BARRIERS),
+// and no less.
+void RenderingDeviceDriverAGC::_write_sync(CommandBufferInfo *p_command_buffer) {
+	uint32_t sync = p_command_buffer->sync;
+	if (sync == 0) {
+		return;
+	}
+	p_command_buffer->sync = 0;
+	PM4Stream &stream = p_command_buffer->stream;
+
+	// What the shaders' caches hold is forgotten, and the cache behind them
+	// written out and forgotten when the GPU wrote through it.
+	uint32_t caches = PM4_CACHE_FIRST_FORGET | PM4_CACHE_VECTOR_FORGET | PM4_CACHE_SCALAR_FORGET;
+	if (sync & (SYNC_COLOR | SYNC_DEPTH | SYNC_COMPUTE | SYNC_MEMORY)) {
+		caches |= PM4_CACHE_SECOND_WRITE | PM4_CACHE_SECOND_FORGET | PM4_CACHE_METADATA_WRITE | PM4_CACHE_METADATA_FORGET;
+	}
+
+	PM4Event targets = PM4Event(0);
+	if (sync & (SYNC_COLOR | SYNC_DEPTH)) {
+		if (sync & SYNC_COLOR) {
+			stream.event(PM4_EVENT_FLUSH_AND_INV_CB_META);
+		}
+		if (sync & SYNC_DEPTH) {
+			stream.event(PM4_EVENT_FLUSH_AND_INV_DB_META);
+		}
+		if ((sync & SYNC_COLOR) && (sync & SYNC_DEPTH)) {
+			targets = PM4_EVENT_CACHE_FLUSH_AND_INV_TS;
+		} else {
+			targets = (sync & SYNC_COLOR) ? PM4_EVENT_FLUSH_AND_INV_CB_DATA_TS : PM4_EVENT_FLUSH_AND_INV_DB_DATA_TS;
+		}
+		caches |= PM4_CACHE_IN_ORDER;
+	}
+	if (sync & SYNC_COMPUTE) {
+		stream.event(PM4_EVENT_CS_PARTIAL_FLUSH);
+	}
+	if (targets != 0) {
+		// The targets are written out with an event that the GPU marks the
+		// end of by writing a number to memory, which it then waits for. The
+		// caches that the event's packet can name are done with it (they have
+		// other bits there than in PM4CacheControl).
+		uint32_t with_event = 0;
+		with_event |= (caches & PM4_CACHE_METADATA_WRITE) ? 1u << 12 : 0u;
+		with_event |= (caches & PM4_CACHE_METADATA_FORGET) ? 1u << 13 : 0u;
+		with_event |= (caches & PM4_CACHE_VECTOR_FORGET) ? 1u << 14 : 0u;
+		with_event |= (caches & PM4_CACHE_FIRST_FORGET) ? 1u << 15 : 0u;
+		with_event |= (caches & PM4_CACHE_SECOND_FORGET) ? 1u << 20 : 0u;
+		with_event |= (caches & PM4_CACHE_SECOND_WRITE) ? 1u << 21 : 0u;
+		with_event |= 1u << 22;
+		caches &= ~(uint32_t)(PM4_CACHE_METADATA_WRITE | PM4_CACHE_METADATA_FORGET | PM4_CACHE_VECTOR_FORGET | PM4_CACHE_FIRST_FORGET | PM4_CACHE_SECOND_FORGET | PM4_CACHE_SECOND_WRITE);
+		uint32_t number = flushes.increment();
+		uint64_t address = (uint64_t)(uintptr_t)&labels[LABEL_FLUSHED];
+		stream.release_memory(targets, with_event, address, number);
+		stream.wait_memory(address, number);
+	}
+	if (caches & ~(uint32_t)PM4_CACHE_IN_ORDER) {
+		stream.acquire_memory(caches);
+	} else {
+		stream.sync_readers();
+	}
 }
 
 /****************/
 /**** FENCES ****/
 /****************/
 
+// A fence is the number of the submission it was given with. The last
+// command of a submission has the GPU write the submission's number to a word
+// of memory once everything before it has left the pipeline, so the fence's
+// commands have been run when the word is the fence's number or a later one.
+
 RDD::FenceID RenderingDeviceDriverAGC::fence_create() {
-	// TODO(agc): A fence is a place in memory that the GPU writes to when it gets to the end of the commands it was given with the fence.
-	return FenceID(memnew(Placeholder));
+	return FenceID(memnew(FenceInfo));
 }
 
 Error RenderingDeviceDriverAGC::fence_wait(FenceID p_fence) {
-	// TODO(agc): Wait for the GPU to have written to the fence. Until then
-	// nothing waits for the GPU but a flip (which waits for the screen).
-	return OK;
+	const FenceInfo *fence = (const FenceInfo *)p_fence.id;
+	const volatile uint32_t *reached = &labels[LABEL_SUBMITTED];
+	// (for up to ten seconds: a GPU that has stopped is not waited for
+	// forever. The numbers wrap around, so they are compared by how far apart
+	// they are.)
+	for (int waited = 0; waited < 100000; waited++) {
+		if ((int32_t)(*reached - fence->submission) >= 0) {
+			return OK;
+		}
+		agc_sleep(100);
+	}
+	ERR_FAIL_V_MSG(ERR_TIMEOUT, "The GPU did not get to the end of the commands it was given.");
 }
 
 void RenderingDeviceDriverAGC::fence_free(FenceID p_fence) {
-	memdelete((Placeholder *)p_fence.id);
+	memdelete((FenceInfo *)p_fence.id);
 }
 
 /********************/
@@ -1265,6 +1512,35 @@ void RenderingDeviceDriverAGC::_write_flip(PM4Stream &p_stream, SwapChainInfo *p
 
 Error RenderingDeviceDriverAGC::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
 	Error result = OK;
+	MutexLock lock(submit_mutex);
+
+	// The last command buffer that has commands to run ends by writing the
+	// submission's number, for the fence and for whatever waits for the GPU
+	// to have read a stream (see fence_create and begin_segment).
+	int32_t last = -1;
+	for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
+		CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffers[i].id;
+		if (!command_buffer->stream.failed) {
+			// (what the program may read next is to be in memory.)
+			if (command_buffer->sync != 0) {
+				command_buffer->sync |= SYNC_MEMORY;
+				_write_sync(command_buffer);
+			}
+			if (!command_buffer->stream.failed && command_buffer->stream.count > 0) {
+				last = (int32_t)i;
+			}
+		}
+	}
+	if (last >= 0) {
+		CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffers[last].id;
+		command_buffer->stream.release_memory(PM4_EVENT_BOTTOM_OF_PIPE_TS, 0, (uint64_t)(uintptr_t)&labels[LABEL_SUBMITTED], submissions + 1);
+		if (!command_buffer->stream.failed) {
+			submissions++;
+		}
+	}
+	if (p_cmd_fence) {
+		((FenceInfo *)p_cmd_fence.id)->submission = submissions;
+	}
 
 	// Each command buffer's stream, in order, with the flip of the screen
 	// after the last of them.
@@ -1344,12 +1620,11 @@ void RenderingDeviceDriverAGC::_stream_free(void *p_user, uint32_t *p_memory, ui
 }
 
 void RenderingDeviceDriverAGC::_stream_retire(PM4Stream &p_stream) {
-	// TODO(agc): The GPU has read a stream when it has written to the fence
-	// that was given with it (see fence_create): until there are fences, a
-	// stream is kept for some frames, which a flip in each makes long enough.
+	// (kept until the GPU has got to the end of every submission there has
+	// been, and for some frames: see begin_segment.)
 	if (p_stream.words != nullptr) {
 		MutexLock lock(retired_mutex);
-		retired_streams.push_back({ (uint8_t *)p_stream.words, (uint64_t)p_stream.capacity * sizeof(uint32_t), segment });
+		retired_streams.push_back({ (uint8_t *)p_stream.words, (uint64_t)p_stream.capacity * sizeof(uint32_t), segment, submissions });
 	}
 	p_stream.words = nullptr;
 	p_stream.capacity = 0;
@@ -1365,6 +1640,7 @@ void RenderingDeviceDriverAGC::_command_buffer_reset(CommandBufferInfo *p_comman
 	p_command_buffer->render_pass = nullptr;
 	p_command_buffer->framebuffer = nullptr;
 	p_command_buffer->subpass = 0;
+	p_command_buffer->sync = 0;
 
 	// What its commands pointed to is kept as long as a stream is (the
 	// commands of one that was not given to the GPU may have been made those
@@ -1373,7 +1649,7 @@ void RenderingDeviceDriverAGC::_command_buffer_reset(CommandBufferInfo *p_comman
 	if (!transient.pages.is_empty()) {
 		MutexLock lock(retired_mutex);
 		for (const Transient::Page &page : transient.pages) {
-			retired_streams.push_back({ page.memory, page.bytes, segment });
+			retired_streams.push_back({ page.memory, page.bytes, segment, submissions });
 		}
 	}
 	transient.pages.clear();
@@ -1386,6 +1662,13 @@ void RenderingDeviceDriverAGC::_command_buffer_reset(CommandBufferInfo *p_comman
 	}
 	p_command_buffer->sets_changed = false;
 	p_command_buffer->push_constants_changed = false;
+	p_command_buffer->compute_pipeline = nullptr;
+	p_command_buffer->compute_pipeline_changed = false;
+	for (uint32_t i = 0; i < AGC_SHADER_MAX_SETS; i++) {
+		p_command_buffer->compute_sets[i] = CommandBufferInfo::BoundSet();
+	}
+	p_command_buffer->compute_sets_changed = false;
+	p_command_buffer->compute_push_constants_changed = false;
 	p_command_buffer->vertex_buffer_count = 0;
 	p_command_buffer->vertex_buffers_changed = false;
 	p_command_buffer->index_buffer = nullptr;
@@ -1477,6 +1760,7 @@ void RenderingDeviceDriverAGC::command_buffer_execute_secondary(CommandBufferID 
 			continue;
 		}
 		command_buffer->stream.append(secondary->stream.words, secondary->stream.count);
+		command_buffer->sync |= secondary->sync;
 	}
 	// (the registers are what the others left them.)
 	command_buffer->pipeline_changed = true;
@@ -1644,9 +1928,16 @@ void RenderingDeviceDriverAGC::framebuffer_free(FramebufferID p_framebuffer) {
 /****************/
 
 bool RenderingDeviceDriverAGC::_stage_registers(const StageInfo &p_stage, uint32_t &r_register) const {
+	if (!p_stage.present) {
+		return false;
+	}
+	if (p_stage.record.kind == AGC_SHADER_KIND_COMPUTE) {
+		r_register = PM4_COMPUTE_USER_DATA_0;
+		return true;
+	}
 	// (the registers that a stage's code is given follow the second of those
 	// that say what the stage uses of the GPU, whose address the stage has.)
-	if (!p_stage.present || p_stage.record.rsrc2_register < 0xB000) {
+	if (p_stage.record.rsrc2_register < 0xB000) {
 		return false;
 	}
 	r_register = ((p_stage.record.rsrc2_register - 0xB000) >> 2) + 1;
@@ -1670,10 +1961,11 @@ bool RenderingDeviceDriverAGC::_stage_create(StageInfo &r_stage, const PackedByt
 	if (vertex && agc_shader_stage_user_data(record, AGC_SHADER_UD_VS_VERTEX_BUFFERS) >= 0) {
 		return true;
 	}
+	uint8_t type = vertex ? AGC_SHADER_VERTEX : (record->kind == AGC_SHADER_KIND_COMPUTE ? AGC_SHADER_COMPUTE : AGC_SHADER_PIXEL);
 	// (the system keeps the address of what it is told of a shader.)
 	r_stage.system = (agc_shader *)::Memory::alloc_static(sizeof(agc_shader));
 	MutexLock lock(system_shaders_mutex);
-	if (!agc_shader_create(r_stage.system, vertex ? AGC_SHADER_VERTEX : AGC_SHADER_PIXEL, (const uint32_t *)r_stage.code, record->code_size)) {
+	if (!agc_shader_create(r_stage.system, type, (const uint32_t *)r_stage.code, record->code_size)) {
 		r_stage.present = false;
 		ERR_FAIL_V_MSG(false, "The console did not take a shader.");
 	}
@@ -1811,7 +2103,9 @@ RDD::ShaderID RenderingDeviceDriverAGC::shader_create_from_container(const Ref<R
 		shader->constants_set = shader->layout->set_count - 1;
 	}
 	if (!created) {
-		ERR_PRINT(vformat("The shader '%s' was not compiled for the console's GPU when the project was exported.", String::utf8(container->shader_name.get_data())));
+		ERR_PRINT(vformat("The shader '%s' was not compiled for the console's GPU when the project was exported: what uses it is not drawn.", String::utf8(container->shader_name.get_data())));
+		// (said once: every variant of the shader gets here.)
+		ERR_PRINT_ONCE("A console compiles no shaders, so it only has those that the export baked: the ones in the project's resources (materials and shaders in .tres, .tscn and .gdshader files) and the engine's own. A shader whose code is made when the project runs, or a material that is made by code with settings that no exported material has, needs a resource with the same code or settings in the project.");
 	}
 	for (int i = 0; created && i < container->shaders.size(); i++) {
 		PackedByteArray record = container->get_stage_bytes(i);
@@ -1823,8 +2117,9 @@ RDD::ShaderID RenderingDeviceDriverAGC::shader_create_from_container(const Ref<R
 			created = _stage_create(shader->vertex, record);
 		} else if (stage->kind == AGC_SHADER_KIND_PIXEL) {
 			created = _stage_create(shader->pixel, record);
+		} else if (stage->kind == AGC_SHADER_KIND_COMPUTE) {
+			created = _stage_create(shader->compute, record);
 		}
-		// TODO(agc): A compute stage, whose code has registers of its own.
 	}
 	if (!created) {
 		shader_free(ShaderID(shader));
@@ -1908,6 +2203,11 @@ RDD::UniformSetID RenderingDeviceDriverAGC::uniform_set_create(VectorView<BoundU
 					}
 					const TextureInfo *texture = (const TextureInfo *)uniform.ids[j].id;
 					_texture_descriptor(texture, uniform.type == UNIFORM_TYPE_IMAGE, (uint32_t *)(uniform_set->table + at));
+#ifdef PS5_EMULATOR_ENABLED
+					if (uniform.type == UNIFORM_TYPE_IMAGE && emulator_lacks_storage_format(texture->format.format)) {
+						uniform_set->emulator_lacks = true;
+					}
+#endif
 				}
 			} break;
 			case UNIFORM_TYPE_UNIFORM_BUFFER:
@@ -1964,32 +2264,135 @@ void RenderingDeviceDriverAGC::command_uniform_set_prepare_for_use(CommandBuffer
 /**** TRANSFER ****/
 /******************/
 
-// The program reads and writes all of the memory that the GPU does, so a copy
-// is done by the program, when the command is recorded and not when the GPU
-// gets to it. That is the order of things as long as what is copied from is
-// not written, and what is copied to not read, by a command that was recorded
-// before the copy and has yet to be run: the engine copies what it has just
-// written to a buffer of its own into a texture or a buffer before the draws
-// that use it, which is that. It is not for a texture or a buffer that is
-// written twice in a frame with a draw between, or copied from after it was
-// drawn to in the same frame.
-// TODO(agc): Copies that the GPU does when it gets to them (its packet that
-// copies memory, or a compute shader), for those.
+// A copy or a fill is done by the GPU when it gets to the command, with its
+// packet that copies memory to memory (after Mesa's radv_cp_dma_copy_memory
+// and radv_cs_emit_cp_dma, which do a buffer's small copies so). The program
+// could copy the same bytes itself, as all of the GPU's memory is its own
+// too, but only when the command is recorded: what an earlier command of the
+// stream draws or computes would not be in what it copied from, and what it
+// wrote would be there for earlier commands to read. The other ways for the
+// GPU to do it are a draw or a dispatch for each copy, which need shaders in
+// the GPU's code for every kind of format, or stopping the stream at each
+// copy for the program to do it once the GPU has caught up, which has the
+// program wait for the GPU in the middle of every frame. The packet needs
+// neither, and is all there is to do for textures whose rows are in memory
+// one after another, which every texture here is but the depth targets and
+// the screen's pictures. An emulator runs the packet in order as well.
+//
+// What the GPU had yet to do is done before the first copy (_write_sync), and
+// the copies are done before anything that follows.
+
+void RenderingDeviceDriverAGC::_write_memory(CommandBufferInfo *p_command_buffer, const LocalVector<MemoryWrite> &p_writes) {
+	if (p_writes.is_empty()) {
+		return;
+	}
+	// (a copy reads and writes through the cache behind the shaders', so what
+	// was drawn and computed is to be there, and no further.)
+	_write_sync(p_command_buffer);
+	PM4Stream &stream = p_command_buffer->stream;
+	bool first = true;
+	for (uint32_t i = 0; i < p_writes.size(); i++) {
+		const MemoryWrite &write = p_writes[i];
+		uint64_t done = 0;
+		while (done < write.bytes) {
+			uint32_t bytes = (uint32_t)MIN(write.bytes - done, (uint64_t)PM4_DMA_MAX_BYTES);
+			bool last = i + 1 == p_writes.size() && done + bytes == write.bytes;
+			// (the first waits for the copies before it, the others for
+			// what they read to have been written, and what follows the
+			// last waits for it.)
+			if (write.fill) {
+				stream.fill_memory(write.destination + done, (uint32_t)write.source, bytes, first || last);
+			} else {
+				stream.copy_memory(write.destination + done, write.source + done, bytes, !first, first || last);
+			}
+			first = false;
+			done += bytes;
+		}
+	}
+	// (the part of the GPU that reads indices and the arguments of draws
+	// ahead is to wait for the copies too.)
+	stream.sync_readers();
+	p_command_buffer->sync |= SYNC_READERS;
+}
+
+void RenderingDeviceDriverAGC::_copy_rows(LocalVector<MemoryWrite> &r_writes, const uint8_t *p_destination, uint64_t p_destination_pitch, const uint8_t *p_source, uint64_t p_source_pitch, uint64_t p_row_bytes, uint32_t p_rows, bool p_whole) {
+	if (p_rows == 0 || p_row_bytes == 0) {
+		return;
+	}
+	MemoryWrite write;
+	if (p_rows == 1 || (p_whole && p_destination_pitch == p_source_pitch)) {
+		// (one copy, over what is between the rows as well.)
+		write.destination = (uint64_t)(uintptr_t)p_destination;
+		write.source = (uint64_t)(uintptr_t)p_source;
+		write.bytes = p_destination_pitch * (p_rows - 1) + p_row_bytes;
+		r_writes.push_back(write);
+		return;
+	}
+	for (uint32_t row = 0; row < p_rows; row++) {
+		write.destination = (uint64_t)(uintptr_t)(p_destination + p_destination_pitch * row);
+		write.source = (uint64_t)(uintptr_t)(p_source + p_source_pitch * row);
+		write.bytes = p_row_bytes;
+		r_writes.push_back(write);
+	}
+}
 
 void RenderingDeviceDriverAGC::command_clear_buffer(CommandBufferID p_cmd_buffer, BufferID p_buffer, uint64_t p_offset, uint64_t p_size) {
 	const BufferInfo *buffer = (const BufferInfo *)p_buffer.id;
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
 	ERR_FAIL_COND(p_offset + p_size > buffer->bytes);
-	memset(buffer->memory + p_offset, 0, p_size);
+	// The GPU fills with words, at a multiple of four bytes: the bytes before
+	// and after those are copied from zeros.
+	LocalVector<MemoryWrite> writes;
+	uint64_t start = (uint64_t)(uintptr_t)buffer->memory + p_offset;
+	uint64_t end = start + p_size;
+	uint64_t words_start = MIN(align_up(start, (uint64_t)4), end);
+	uint64_t words_end = MAX(end & ~(uint64_t)3, words_start);
+	const uint8_t *zeros = nullptr;
+	if (words_start > start || end > words_end) {
+		zeros = _transient_allocate(command_buffer, 4, 4);
+		if (zeros == nullptr) {
+			return;
+		}
+		memset((void *)zeros, 0, 4);
+	}
+	MemoryWrite write;
+	if (words_start > start) {
+		write.destination = start;
+		write.source = (uint64_t)(uintptr_t)zeros;
+		write.bytes = words_start - start;
+		writes.push_back(write);
+	}
+	if (words_end > words_start) {
+		write.destination = words_start;
+		write.source = 0;
+		write.bytes = words_end - words_start;
+		write.fill = true;
+		writes.push_back(write);
+		write.fill = false;
+	}
+	if (end > words_end) {
+		write.destination = words_end;
+		write.source = (uint64_t)(uintptr_t)zeros;
+		write.bytes = end - words_end;
+		writes.push_back(write);
+	}
+	_write_memory(command_buffer, writes);
 }
 
 void RenderingDeviceDriverAGC::command_copy_buffer(CommandBufferID p_cmd_buffer, BufferID p_src_buffer, BufferID p_dst_buffer, VectorView<BufferCopyRegion> p_regions) {
 	const BufferInfo *source = (const BufferInfo *)p_src_buffer.id;
 	const BufferInfo *destination = (const BufferInfo *)p_dst_buffer.id;
+	LocalVector<MemoryWrite> writes;
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		const BufferCopyRegion &region = p_regions[i];
 		ERR_CONTINUE(region.src_offset + region.size > source->bytes || region.dst_offset + region.size > destination->bytes);
-		memmove(destination->memory + region.dst_offset, source->memory + region.src_offset, region.size);
+		MemoryWrite write;
+		write.destination = (uint64_t)(uintptr_t)destination->memory + region.dst_offset;
+		write.source = (uint64_t)(uintptr_t)source->memory + region.src_offset;
+		write.bytes = region.size;
+		writes.push_back(write);
 	}
+	_write_memory((CommandBufferInfo *)p_cmd_buffer.id, writes);
 }
 
 RenderingDeviceDriverAGC::FormatUnits RenderingDeviceDriverAGC::_format_units(DataFormat p_format) const {
@@ -2006,6 +2409,7 @@ void RenderingDeviceDriverAGC::command_copy_texture(CommandBufferID p_cmd_buffer
 	// TODO(agc): The screen's pictures, whose rows are not one after another (by drawing one texture to the other).
 	ERR_FAIL_COND_MSG(source->tile_mode != PM4_TILE_LINEAR || destination->tile_mode != PM4_TILE_LINEAR, "Only textures whose rows are in order can be copied.");
 	FormatUnits units = _format_units(source->format.format);
+	LocalVector<MemoryWrite> writes;
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		const TextureCopyRegion &region = p_regions[i];
 		uint32_t source_level = source->base_mipmap + region.src_subresources.mipmap;
@@ -2021,19 +2425,23 @@ void RenderingDeviceDriverAGC::command_copy_texture(CommandBufferID p_cmd_buffer
 		uint32_t to_y = region.dst_offset.y / units.height;
 		ERR_CONTINUE(from_x + row_bytes > from_level.row_pitch || to_x + row_bytes > to_level.row_pitch || from_y + rows > from_level.rows || to_y + rows > to_level.rows);
 		// (the layers of the region, or the slices of a 3D texture.)
-		uint32_t layers = MAX(MAX(region.src_subresources.layer_count, 1u), (uint32_t)MAX(region.size.z, 1));
+		uint32_t layers = MAX(region.src_subresources.layer_count, 1u);
+		uint32_t slices = MAX(region.size.z, 1);
+		// (rows that are all of a level's are copied with what is between them.)
+		bool whole = from_x == 0 && to_x == 0 && region.size.x == (int32_t)from_level.width && from_level.width == to_level.width;
 		for (uint32_t layer = 0; layer < layers; layer++) {
-			const uint8_t *from = _texture_rows(source, source_level, region.src_subresources.base_layer + layer, region.src_offset.z);
-			uint8_t *to = _texture_rows(destination, destination_level, region.dst_subresources.base_layer + layer, region.dst_offset.z);
-			for (uint32_t row = 0; row < rows; row++) {
-				memmove(to + (uint64_t)(to_y + row) * to_level.row_pitch + to_x, from + (uint64_t)(from_y + row) * from_level.row_pitch + from_x, row_bytes);
+			for (uint32_t slice = 0; slice < slices; slice++) {
+				const uint8_t *from = _texture_rows(source, source_level, region.src_subresources.base_layer + layer, region.src_offset.z + slice);
+				uint8_t *to = _texture_rows(destination, destination_level, region.dst_subresources.base_layer + layer, region.dst_offset.z + slice);
+				_copy_rows(writes, to + (uint64_t)to_y * to_level.row_pitch + to_x, to_level.row_pitch, from + (uint64_t)from_y * from_level.row_pitch + from_x, from_level.row_pitch, row_bytes, rows, whole);
 			}
 		}
 	}
+	_write_memory((CommandBufferInfo *)p_cmd_buffer.id, writes);
 }
 
 void RenderingDeviceDriverAGC::command_resolve_texture(CommandBufferID p_cmd_buffer, TextureID p_src_texture, TextureLayout p_src_texture_layout, uint32_t p_src_layer, uint32_t p_src_mipmap, TextureID p_dst_texture, TextureLayout p_dst_texture_layout, uint32_t p_dst_layer, uint32_t p_dst_mipmap) {
-	// TODO(agc): Draw the average of the source's samples to the destination (the GPU has a mode of its colour control register for it).
+	// TODO(agc): Never asked for, as no texture has more than one sample: see texture_get_nearest_supported_samples.
 }
 
 void RenderingDeviceDriverAGC::command_clear_color_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, const Color &p_color, const TextureSubresourceRange &p_subresources) {
@@ -2043,11 +2451,10 @@ void RenderingDeviceDriverAGC::command_clear_color_texture(CommandBufferID p_cmd
 	uint32_t levels = MAX(p_subresources.mipmap_count, 1u);
 
 	if (!(texture->format.usage_bits & TEXTURE_USAGE_COLOR_ATTACHMENT_BIT)) {
-		// A texture that is not drawn to is written by the program, like a
-		// copy to it is (see the note on copies above).
+		// A texture that is not drawn to is filled, with a word that is its
+		// texel (once, twice or four times over).
 		// TODO(agc): Colours other than zeros in the formats that are not 8 bits a component.
-		uint8_t texel[4] = { 0, 0, 0, 0 };
-		uint32_t texel_bytes = 0;
+		uint32_t word = 0;
 		DataFormat data_format = texture->format.format;
 		bool zeros = p_color.r == 0 && p_color.g == 0 && p_color.b == 0 && p_color.a == 0;
 		if (!zeros) {
@@ -2055,26 +2462,27 @@ void RenderingDeviceDriverAGC::command_clear_color_texture(CommandBufferID p_cmd
 			if (data_format == DATA_FORMAT_R8G8B8A8_SRGB) {
 				color = p_color.linear_to_srgb();
 			}
-			texel[0] = (uint8_t)CLAMP(color.r * 255.0f + 0.5f, 0.0f, 255.0f);
-			texel[1] = (uint8_t)CLAMP(color.g * 255.0f + 0.5f, 0.0f, 255.0f);
-			texel[2] = (uint8_t)CLAMP(color.b * 255.0f + 0.5f, 0.0f, 255.0f);
-			texel[3] = (uint8_t)CLAMP(color.a * 255.0f + 0.5f, 0.0f, 255.0f);
+			uint32_t r = (uint32_t)CLAMP(color.r * 255.0f + 0.5f, 0.0f, 255.0f);
+			uint32_t g = (uint32_t)CLAMP(color.g * 255.0f + 0.5f, 0.0f, 255.0f);
+			uint32_t b = (uint32_t)CLAMP(color.b * 255.0f + 0.5f, 0.0f, 255.0f);
+			uint32_t a = (uint32_t)CLAMP(color.a * 255.0f + 0.5f, 0.0f, 255.0f);
 			switch (data_format) {
 				case DATA_FORMAT_R8G8B8A8_UNORM:
 				case DATA_FORMAT_R8G8B8A8_SRGB:
-					texel_bytes = 4;
+					word = r | (g << 8) | (b << 16) | (a << 24);
 					break;
 				case DATA_FORMAT_R8G8_UNORM:
-					texel_bytes = 2;
+					word = r | (g << 8) | (r << 16) | (g << 24);
 					break;
 				case DATA_FORMAT_R8_UNORM:
-					texel_bytes = 1;
+					word = r * 0x01010101u;
 					break;
 				default:
 					ERR_PRINT_ONCE("The AGC driver does not clear a texture of this format to a colour: it is cleared to zeros.");
 					break;
 			}
 		}
+		LocalVector<MemoryWrite> writes;
 		for (uint32_t layer = 0; layer < layers; layer++) {
 			for (uint32_t i = 0; i < levels; i++) {
 				uint32_t level_index = texture->base_mipmap + p_subresources.base_mipmap + i;
@@ -2083,20 +2491,21 @@ void RenderingDeviceDriverAGC::command_clear_color_texture(CommandBufferID p_cmd
 				}
 				const TextureLevel &level = texture->levels[level_index];
 				for (uint32_t slice = 0; slice < level.depth; slice++) {
-					uint8_t *rows = _texture_rows(texture, level_index, p_subresources.base_layer + layer, slice);
-					if (texel_bytes == 0) {
-						memset(rows, 0, level.bytes);
-						continue;
-					}
-					for (uint64_t at = 0; at + texel_bytes <= level.bytes; at += texel_bytes) {
-						memcpy(rows + at, texel, texel_bytes);
-					}
+					MemoryWrite write;
+					write.destination = (uint64_t)(uintptr_t)_texture_rows(texture, level_index, p_subresources.base_layer + layer, slice);
+					write.source = word;
+					write.bytes = level.bytes & ~(uint64_t)3;
+					write.fill = true;
+					writes.push_back(write);
 				}
 			}
 		}
+		_write_memory(command_buffer, writes);
 		return;
 	}
 
+	_write_sync(command_buffer);
+	command_buffer->sync |= SYNC_COLOR;
 	// Each level of each layer in the range is drawn over, as an attachment
 	// that starts cleared is.
 	// TODO(agc): 3D textures past their first slice.
@@ -2126,6 +2535,8 @@ void RenderingDeviceDriverAGC::command_clear_depth_stencil_texture(CommandBuffer
 		// TODO(agc): A depth texture that is not drawn to, which the program writes.
 		return;
 	}
+	_write_sync(command_buffer);
+	command_buffer->sync |= SYNC_DEPTH;
 	// Each layer in the range is drawn over (see _write_depth_clear).
 	TextureInfo part = *texture;
 	part.bytes = 0;
@@ -2148,7 +2559,11 @@ void RenderingDeviceDriverAGC::command_copy_buffer_to_texture(CommandBufferID p_
 		// which is done for texels that are all the same depth (as those of the
 		// textures that the engine has for where there is no depth are).
 		// TODO(agc): Other depths (a pixel shader that writes the depth it reads from the buffer).
+		// (the depth is read from the buffer when the command is recorded, so
+		// it is to be what the program wrote there, and not a copy's.)
 		CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+		_write_sync(command_buffer);
+		command_buffer->sync |= SYNC_DEPTH;
 		bool depth_16 = texture->format.format == DATA_FORMAT_D16_UNORM || texture->format.format == DATA_FORMAT_D16_UNORM_S8_UINT;
 		uint32_t texel_bytes = depth_16 ? 2 : 4;
 		for (uint32_t i = 0; i < p_regions.size(); i++) {
@@ -2156,12 +2571,16 @@ void RenderingDeviceDriverAGC::command_copy_buffer_to_texture(CommandBufferID p_
 			if (region.texture_subresource.aspect != TEXTURE_ASPECT_DEPTH || region.texture_subresource.mipmap != 0) {
 				continue;
 			}
-			uint64_t texels = (uint64_t)region.texture_region_size.x * region.texture_region_size.y;
-			ERR_CONTINUE(texels == 0 || region.buffer_offset + texels * texel_bytes > buffer->bytes);
+			uint32_t columns = region.texture_region_size.x;
+			uint32_t rows = region.texture_region_size.y;
+			uint64_t pitch = region.row_pitch != 0 ? region.row_pitch : (uint64_t)columns * texel_bytes;
+			ERR_CONTINUE(columns == 0 || rows == 0 || region.buffer_offset + pitch * (rows - 1) + (uint64_t)columns * texel_bytes > buffer->bytes);
 			const uint8_t *from = buffer->memory + region.buffer_offset;
 			bool same = true;
-			for (uint64_t texel = 1; same && texel < texels; texel++) {
-				same = memcmp(from, from + texel * texel_bytes, texel_bytes) == 0;
+			for (uint32_t row = 0; same && row < rows; row++) {
+				for (uint32_t column = 0; same && column < columns; column++) {
+					same = memcmp(from, from + pitch * row + (uint64_t)column * texel_bytes, texel_bytes) == 0;
+				}
 			}
 			if (!same) {
 				ERR_PRINT_ONCE("The AGC driver writes a texture that depth is tested against with one depth only: a copy to one of several depths is not done.");
@@ -2188,6 +2607,7 @@ void RenderingDeviceDriverAGC::command_copy_buffer_to_texture(CommandBufferID p_
 	}
 	ERR_FAIL_COND_MSG(texture->tile_mode != PM4_TILE_LINEAR, "Only a texture whose rows are in order can be copied to.");
 	FormatUnits units = _format_units(texture->format.format);
+	LocalVector<MemoryWrite> writes;
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		const BufferTextureCopyRegion &region = p_regions[i];
 		uint32_t level_index = texture->base_mipmap + region.texture_subresource.mipmap;
@@ -2202,23 +2622,22 @@ void RenderingDeviceDriverAGC::command_copy_buffer_to_texture(CommandBufferID p_
 		uint32_t slices = MAX(region.texture_region_size.z, 1);
 		ERR_CONTINUE(x + row_bytes > level.row_pitch || y + rows > level.rows);
 		ERR_CONTINUE(rows > 0 && region.buffer_offset + pitch * ((uint64_t)rows * slices - 1) + row_bytes > buffer->bytes);
+		bool whole = x == 0 && region.texture_region_size.x == (int32_t)level.width;
 		for (uint32_t slice = 0; slice < slices; slice++) {
 			uint8_t *to = _texture_rows(texture, level_index, region.texture_subresource.layer, region.texture_offset.z + slice);
 			const uint8_t *from = buffer->memory + region.buffer_offset + pitch * rows * slice;
-			for (uint32_t row = 0; row < rows; row++) {
-				memcpy(to + (uint64_t)(y + row) * level.row_pitch + x, from + pitch * row, row_bytes);
-			}
+			_copy_rows(writes, to + (uint64_t)y * level.row_pitch + x, level.row_pitch, from, pitch, row_bytes, rows, whole);
 		}
 	}
+	_write_memory((CommandBufferInfo *)p_cmd_buffer.id, writes);
 }
 
 void RenderingDeviceDriverAGC::command_copy_texture_to_buffer(CommandBufferID p_cmd_buffer, TextureID p_src_texture, TextureLayout p_src_texture_layout, BufferID p_dst_buffer, VectorView<BufferTextureCopyRegion> p_regions) {
 	const TextureInfo *texture = (const TextureInfo *)p_src_texture.id;
 	const BufferInfo *buffer = (const BufferInfo *)p_dst_buffer.id;
-	// (what the GPU has yet to draw to the texture is not in what is copied:
-	// see the note on copies above.)
 	ERR_FAIL_COND_MSG(texture->tile_mode != PM4_TILE_LINEAR, "Only a texture whose rows are in order can be copied from.");
 	FormatUnits units = _format_units(texture->format.format);
+	LocalVector<MemoryWrite> writes;
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		const BufferTextureCopyRegion &region = p_regions[i];
 		uint32_t level_index = texture->base_mipmap + region.texture_subresource.mipmap;
@@ -2232,14 +2651,16 @@ void RenderingDeviceDriverAGC::command_copy_texture_to_buffer(CommandBufferID p_
 		uint32_t slices = MAX(region.texture_region_size.z, 1);
 		ERR_CONTINUE(x + row_bytes > level.row_pitch || y + rows > level.rows);
 		ERR_CONTINUE(rows > 0 && region.buffer_offset + pitch * ((uint64_t)rows * slices - 1) + row_bytes > buffer->bytes);
+		// (a whole level whose rows are as far apart in the buffer is one
+		// copy, which starts where the level does.)
+		bool whole = x == 0 && region.texture_region_size.x == (int32_t)level.width;
 		for (uint32_t slice = 0; slice < slices; slice++) {
 			const uint8_t *from = _texture_rows(texture, level_index, region.texture_subresource.layer, region.texture_offset.z + slice);
 			uint8_t *to = buffer->memory + region.buffer_offset + pitch * rows * slice;
-			for (uint32_t row = 0; row < rows; row++) {
-				memcpy(to + pitch * row, from + (uint64_t)(y + row) * level.row_pitch + x, row_bytes);
-			}
+			_copy_rows(writes, to, pitch, from + (uint64_t)y * level.row_pitch + x, level.row_pitch, row_bytes, rows, whole);
 		}
 	}
+	_write_memory((CommandBufferInfo *)p_cmd_buffer.id, writes);
 }
 
 /******************/
@@ -2304,6 +2725,7 @@ void RenderingDeviceDriverAGC::command_bind_push_constants(CommandBufferID p_cmd
 		}
 	}
 	command_buffer->push_constants_changed = true;
+	command_buffer->compute_push_constants_changed = true;
 }
 
 // ----- CACHE -----
@@ -2646,7 +3068,7 @@ void RenderingDeviceDriverAGC::_write_subpass(CommandBufferInfo *p_command_buffe
 	stream.set_context(PM4_CB_SHADER_MASK, mask);
 	stream.set_context(PM4_SPI_SHADER_COL_FORMAT, formats);
 	// Its depth and stencil attachment is the depth target.
-	// TODO(agc): The subpass's resolve attachments, which are drawn to when the subpass ends.
+	// TODO(agc): The subpass's resolve attachments, which are drawn to when the subpass ends (there are none, as no texture has more than one sample: see texture_get_nearest_supported_samples).
 	const TextureInfo *depth = nullptr;
 	uint32_t depth_attachment = subpass.depth_stencil_reference.attachment;
 	if (depth_attachment != AttachmentReference::UNUSED && depth_attachment < framebuffer->attachments.size()) {
@@ -2670,6 +3092,7 @@ void RenderingDeviceDriverAGC::command_begin_render_pass(CommandBufferID p_cmd_b
 	command_buffer->framebuffer = framebuffer;
 	command_buffer->subpass = 0;
 	command_buffer->render_area = p_rect;
+	_write_sync(command_buffer);
 
 	// The attachments that start cleared are drawn over with their colour.
 	for (uint32_t i = 0; i < render_pass->attachments.size(); i++) {
@@ -2699,6 +3122,12 @@ void RenderingDeviceDriverAGC::command_begin_render_pass(CommandBufferID p_cmd_b
 
 void RenderingDeviceDriverAGC::command_end_render_pass(CommandBufferID p_cmd_buffer) {
 	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	// (what was drawn is not all in memory yet: see _write_sync.)
+	if (command_buffer->framebuffer != nullptr) {
+		for (const TextureInfo *attachment : command_buffer->framebuffer->attachments) {
+			command_buffer->sync |= attachment->tile_mode == PM4_TILE_DEPTH ? SYNC_DEPTH : SYNC_COLOR;
+		}
+	}
 	command_buffer->render_pass = nullptr;
 	command_buffer->framebuffer = nullptr;
 }
@@ -2809,6 +3238,125 @@ void RenderingDeviceDriverAGC::command_bind_render_uniform_sets(CommandBufferID 
 
 // Drawing.
 
+bool RenderingDeviceDriverAGC::_write_sets(CommandBufferInfo *p_command_buffer, const PipelineInfo *p_pipeline, const StageInfo *const *p_stages, const uint32_t *p_registers, uint32_t p_count, const CommandBufferInfo::BoundSet *p_sets) {
+	const PipelineInfo *pipeline = p_pipeline;
+	const ShaderInfo *shader = pipeline->shader;
+	PM4Stream &stream = p_command_buffer->stream;
+
+	// The buffers whose place changes with the frame have a table of their
+	// own, which is made for the draw.
+	uint32_t dynamic_table = 0;
+	uint32_t dynamic_count = shader->layout->dynamic_count;
+	bool dynamic_read = false;
+	for (uint32_t i = 0; i < p_count; i++) {
+		dynamic_read = dynamic_read || (p_stages[i] != nullptr && agc_shader_stage_user_data(&p_stages[i]->record, AGC_SHADER_UD_DYNAMIC_DESCRIPTORS) >= 0);
+	}
+	if (dynamic_read && dynamic_count > 0) {
+		uint32_t *table = (uint32_t *)_transient_allocate(p_command_buffer, dynamic_count * 16, 16);
+		if (table == nullptr) {
+			return false;
+		}
+		memset(table, 0, dynamic_count * 16);
+		for (uint32_t set = 0; set < shader->layout->set_count; set++) {
+			const CommandBufferInfo::BoundSet &bound = p_sets[set];
+			if (bound.set == nullptr) {
+				continue;
+			}
+			for (uint32_t j = 0; j < bound.set->dynamics.size() && j < CommandBufferInfo::MAX_DYNAMIC_BUFFERS; j++) {
+				const UniformSetInfo::Dynamic &dynamic = bound.set->dynamics[j];
+				if (dynamic.index >= dynamic_count) {
+					continue;
+				}
+				uint32_t frame = MIN((uint32_t)bound.dynamic_frames[j], dynamic.buffer->frames - 1);
+				buffer_descriptor(dynamic.buffer->memory + frame * dynamic.buffer->frame_bytes, dynamic.buffer->size, table + dynamic.index * 4);
+			}
+		}
+		dynamic_table = low_address(table);
+	}
+
+	for (uint32_t i = 0; i < p_count; i++) {
+		if (p_stages[i] == nullptr) {
+			continue;
+		}
+		const AGCShaderStage &record = p_stages[i]->record;
+		for (uint32_t set = 0; set < AGC_SHADER_MAX_SETS; set++) {
+			int at = agc_shader_stage_set_register(&record, set);
+			const UniformSetInfo *bound = p_sets[set].set;
+			if (at >= 0 && set == shader->constants_set) {
+				// (the pipeline's own: the values of the shader's specialization constants.)
+				stream.set_shader(p_registers[i] + at, low_address(pipeline->constants));
+			} else if (at >= 0 && bound != nullptr) {
+				stream.set_shader(p_registers[i] + at, low_address(bound->table));
+			}
+		}
+		int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_DYNAMIC_DESCRIPTORS);
+		if (at >= 0) {
+			stream.set_shader(p_registers[i] + at, dynamic_table);
+		}
+		// A stage with more sets than registers for them reads the address
+		// of each from a table.
+		at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_INDIRECT_DESCRIPTORS);
+		if (at >= 0) {
+			uint32_t *addresses = (uint32_t *)_transient_allocate(p_command_buffer, AGC_SHADER_MAX_SETS * 4, 4);
+			if (addresses == nullptr) {
+				return false;
+			}
+			for (uint32_t set = 0; set < AGC_SHADER_MAX_SETS; set++) {
+				const UniformSetInfo *bound = p_sets[set].set;
+				addresses[set] = bound != nullptr ? low_address(bound->table) : 0;
+				if (set == shader->constants_set) {
+					addresses[set] = low_address(pipeline->constants);
+				}
+			}
+			stream.set_shader(p_registers[i] + at, low_address(addresses));
+		}
+	}
+	return true;
+}
+
+bool RenderingDeviceDriverAGC::_write_push_constants(CommandBufferInfo *p_command_buffer, const PipelineInfo *p_pipeline, const StageInfo *const *p_stages, const uint32_t *p_registers, uint32_t p_count) {
+	const ShaderInfo *shader = p_pipeline->shader;
+	PM4Stream &stream = p_command_buffer->stream;
+
+	uint32_t words = MIN((shader->layout->push_constant_size + 3) / 4, CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS);
+	uint32_t copy = 0;
+	for (uint32_t i = 0; i < p_count; i++) {
+		if (p_stages[i] == nullptr) {
+			continue;
+		}
+		const AGCShaderStage &record = p_stages[i]->record;
+		// The words that the stage has registers for, the lowest first.
+		uint32_t count = 0;
+		int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_INLINE_PUSH_CONSTANTS, &count);
+		if (at >= 0) {
+			uint32_t values[CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS];
+			uint32_t given = 0;
+			for (uint32_t word = 0; word < CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS && given < count; word++) {
+				if (record.inline_push_constant_mask[word / 32] & (1u << (word % 32))) {
+					values[given++] = p_command_buffer->push_constants[word];
+				}
+			}
+			if (given > 0) {
+				stream.set_registers(PM4_SET_SH_REG, p_registers[i] + at, values, given);
+			}
+		}
+		// All of them, for a stage that reads them from memory.
+		at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_PUSH_CONSTANTS);
+		if (at >= 0) {
+			if (copy == 0 && words > 0) {
+				uint32_t *memory = (uint32_t *)_transient_allocate(p_command_buffer, words * 4, 16);
+				if (memory == nullptr) {
+					return false;
+				}
+				memcpy(memory, p_command_buffer->push_constants, words * 4);
+				copy = low_address(memory);
+			}
+			stream.set_shader(p_registers[i] + at, copy);
+		}
+	}
+	return true;
+}
+
 bool RenderingDeviceDriverAGC::_write_bindings(CommandBufferInfo *p_command_buffer, uint32_t p_base_vertex, uint32_t p_first_instance) {
 	const PipelineInfo *pipeline = p_command_buffer->pipeline;
 	if (pipeline == nullptr || pipeline->shader == nullptr) {
@@ -2858,113 +3406,15 @@ bool RenderingDeviceDriverAGC::_write_bindings(CommandBufferInfo *p_command_buff
 	}
 
 	if (p_command_buffer->sets_changed) {
-		// The buffers whose place changes with the frame have a table of their
-		// own, which is made for the draw.
-		uint32_t dynamic_table = 0;
-		uint32_t dynamic_count = shader->layout->dynamic_count;
-		bool dynamic_read = false;
-		for (uint32_t i = 0; i < 2; i++) {
-			dynamic_read = dynamic_read || (stages[i] != nullptr && agc_shader_stage_user_data(&stages[i]->record, AGC_SHADER_UD_DYNAMIC_DESCRIPTORS) >= 0);
-		}
-		if (dynamic_read && dynamic_count > 0) {
-			uint32_t *table = (uint32_t *)_transient_allocate(p_command_buffer, dynamic_count * 16, 16);
-			if (table == nullptr) {
-				return false;
-			}
-			memset(table, 0, dynamic_count * 16);
-			for (uint32_t set = 0; set < shader->layout->set_count; set++) {
-				const CommandBufferInfo::BoundSet &bound = p_command_buffer->sets[set];
-				if (bound.set == nullptr) {
-					continue;
-				}
-				for (uint32_t j = 0; j < bound.set->dynamics.size() && j < CommandBufferInfo::MAX_DYNAMIC_BUFFERS; j++) {
-					const UniformSetInfo::Dynamic &dynamic = bound.set->dynamics[j];
-					if (dynamic.index >= dynamic_count) {
-						continue;
-					}
-					uint32_t frame = MIN((uint32_t)bound.dynamic_frames[j], dynamic.buffer->frames - 1);
-					buffer_descriptor(dynamic.buffer->memory + frame * dynamic.buffer->frame_bytes, dynamic.buffer->size, table + dynamic.index * 4);
-				}
-			}
-			dynamic_table = low_address(table);
-		}
-
-		for (uint32_t i = 0; i < 2; i++) {
-			if (stages[i] == nullptr) {
-				continue;
-			}
-			const AGCShaderStage &record = stages[i]->record;
-			for (uint32_t set = 0; set < AGC_SHADER_MAX_SETS; set++) {
-				int at = agc_shader_stage_set_register(&record, set);
-				const UniformSetInfo *bound = p_command_buffer->sets[set].set;
-				if (at >= 0 && set == shader->constants_set) {
-					// (the pipeline's own: the values of the shader's specialization constants.)
-					stream.set_shader(registers[i] + at, low_address(pipeline->constants));
-				} else if (at >= 0 && bound != nullptr) {
-					stream.set_shader(registers[i] + at, low_address(bound->table));
-				}
-			}
-			int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_DYNAMIC_DESCRIPTORS);
-			if (at >= 0) {
-				stream.set_shader(registers[i] + at, dynamic_table);
-			}
-			// A stage with more sets than registers for them reads the address
-			// of each from a table.
-			at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_INDIRECT_DESCRIPTORS);
-			if (at >= 0) {
-				uint32_t *addresses = (uint32_t *)_transient_allocate(p_command_buffer, AGC_SHADER_MAX_SETS * 4, 4);
-				if (addresses == nullptr) {
-					return false;
-				}
-				for (uint32_t set = 0; set < AGC_SHADER_MAX_SETS; set++) {
-					const UniformSetInfo *bound = p_command_buffer->sets[set].set;
-					addresses[set] = bound != nullptr ? low_address(bound->table) : 0;
-					if (set == shader->constants_set) {
-						addresses[set] = low_address(pipeline->constants);
-					}
-				}
-				stream.set_shader(registers[i] + at, low_address(addresses));
-			}
+		if (!_write_sets(p_command_buffer, pipeline, stages, registers, 2, p_command_buffer->sets)) {
+			return false;
 		}
 		p_command_buffer->sets_changed = false;
 	}
 
 	if (p_command_buffer->push_constants_changed) {
-		uint32_t words = MIN((shader->layout->push_constant_size + 3) / 4, CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS);
-		uint32_t copy = 0;
-		for (uint32_t i = 0; i < 2; i++) {
-			if (stages[i] == nullptr) {
-				continue;
-			}
-			const AGCShaderStage &record = stages[i]->record;
-			// The words that the stage has registers for, the lowest first.
-			uint32_t count = 0;
-			int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_INLINE_PUSH_CONSTANTS, &count);
-			if (at >= 0) {
-				uint32_t values[CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS];
-				uint32_t given = 0;
-				for (uint32_t word = 0; word < CommandBufferInfo::MAX_PUSH_CONSTANT_WORDS && given < count; word++) {
-					if (record.inline_push_constant_mask[word / 32] & (1u << (word % 32))) {
-						values[given++] = p_command_buffer->push_constants[word];
-					}
-				}
-				if (given > 0) {
-					stream.set_registers(PM4_SET_SH_REG, registers[i] + at, values, given);
-				}
-			}
-			// All of them, for a stage that reads them from memory.
-			at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_PUSH_CONSTANTS);
-			if (at >= 0) {
-				if (copy == 0 && words > 0) {
-					uint32_t *memory = (uint32_t *)_transient_allocate(p_command_buffer, words * 4, 16);
-					if (memory == nullptr) {
-						return false;
-					}
-					memcpy(memory, p_command_buffer->push_constants, words * 4);
-					copy = low_address(memory);
-				}
-				stream.set_shader(registers[i] + at, copy);
-			}
+		if (!_write_push_constants(p_command_buffer, pipeline, stages, registers, 2)) {
+			return false;
 		}
 		p_command_buffer->push_constants_changed = false;
 	}
@@ -3064,18 +3514,22 @@ void RenderingDeviceDriverAGC::command_render_draw_indexed(CommandBufferID p_cmd
 
 void RenderingDeviceDriverAGC::command_render_draw_indexed_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) {
 	// TODO(agc): The packets that draw with what is in a buffer, for each of the draws.
+	ERR_PRINT_ONCE("The AGC driver does not draw what is drawn with the counts in a buffer (an indirect draw): it is left out.");
 }
 
 void RenderingDeviceDriverAGC::command_render_draw_indexed_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) {
 	// TODO(agc): As command_render_draw_indexed_indirect, for as many draws as the count buffer has.
+	ERR_PRINT_ONCE("The AGC driver does not draw what is drawn with the counts in a buffer (an indirect draw): it is left out.");
 }
 
 void RenderingDeviceDriverAGC::command_render_draw_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) {
 	// TODO(agc): The packets that draw with what is in a buffer, for each of the draws.
+	ERR_PRINT_ONCE("The AGC driver does not draw what is drawn with the counts in a buffer (an indirect draw): it is left out.");
 }
 
 void RenderingDeviceDriverAGC::command_render_draw_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) {
 	// TODO(agc): As command_render_draw_indirect, for as many draws as the count buffer has.
+	ERR_PRINT_ONCE("The AGC driver does not draw what is drawn with the counts in a buffer (an indirect draw): it is left out.");
 }
 
 // Buffer binding.
@@ -3183,8 +3637,15 @@ RDD::PipelineID RenderingDeviceDriverAGC::render_pipeline_create(
 				continue;
 			}
 			attribute.bytes = get_image_format_pixel_size(from.format);
-			// (the GPU gives 0, 0, 0, 1 for the components that a format has none of.)
-			attribute.format_word = (blue_first ? SELECT_Z : SELECT_X) | (SELECT_Y << 3) | ((blue_first ? SELECT_X : SELECT_Z) << 6) | (SELECT_W << 9) | (gpu_format << 12);
+			// The components that a format has none of are asked for as 0, 0
+			// and 1 (the descriptor has a selection for those): the engine's
+			// shaders tell a mesh whose normals are packed by the 0 and 1 after
+			// the two components that it has, and an emulator gives the first
+			// components again for ones that are not there, so such a mesh
+			// (an imported model's) was lit by other normals than its own.
+			uint32_t selection[4];
+			format_selection(components, blue_first, selection);
+			attribute.format_word = selection[0] | (selection[1] << 3) | (selection[2] << 6) | (selection[3] << 9) | (gpu_format << 12);
 			pipeline->attributes.push_back(attribute);
 			fetched |= 1u << attribute.location;
 			if (frequency == VERTEX_FREQUENCY_INSTANCE) {
@@ -3417,28 +3878,197 @@ RDD::PipelineID RenderingDeviceDriverAGC::render_pipeline_create(
 // Binding.
 
 void RenderingDeviceDriverAGC::command_bind_compute_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) {
-	// TODO(agc): The registers that have where the compute shader's code is.
+	// (a dispatch writes its registers: see _write_compute_bindings.)
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	command_buffer->compute_pipeline = (const PipelineInfo *)p_pipeline.id;
+	command_buffer->compute_pipeline_changed = true;
 }
 
 void RenderingDeviceDriverAGC::command_bind_compute_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) {
-	// TODO(agc): As command_bind_render_uniform_sets, in the compute shader's own words.
+	// (as command_bind_render_uniform_sets, for what computes.)
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	uint32_t shift = 0;
+	for (uint32_t i = 0; i < p_set_count; i++) {
+		const UniformSetInfo *uniform_set = (const UniformSetInfo *)p_uniform_sets[i].id;
+		uint32_t index = p_first_set_index + i;
+		if (index >= AGC_SHADER_MAX_SETS) {
+			break;
+		}
+		CommandBufferInfo::BoundSet &bound = command_buffer->compute_sets[index];
+		bound.set = uniform_set;
+		for (uint32_t j = 0; j < uniform_set->dynamics.size(); j++) {
+			if (j < CommandBufferInfo::MAX_DYNAMIC_BUFFERS) {
+				bound.dynamic_frames[j] = (p_dynamic_offsets >> shift) & 0xF;
+			}
+			shift += 4;
+		}
+	}
+	command_buffer->compute_sets_changed = true;
 }
 
 // Dispatching.
 
+bool RenderingDeviceDriverAGC::_write_compute_bindings(CommandBufferInfo *p_command_buffer, uint32_t &r_initiator) {
+	const PipelineInfo *pipeline = p_command_buffer->compute_pipeline;
+	if (pipeline == nullptr || pipeline->shader == nullptr || !pipeline->shader->compute.present) {
+		return false;
+	}
+#ifdef PS5_EMULATOR_ENABLED
+	for (uint32_t i = 0; i < AGC_SHADER_MAX_SETS; i++) {
+		const UniformSetInfo *uniform_set = p_command_buffer->compute_sets[i].set;
+		if (uniform_set != nullptr && uniform_set->emulator_lacks && agc_shader_layout_set(pipeline->shader->layout, i) != nullptr) {
+			WARN_PRINT_ONCE("A compute shader is not run in an emulator that has no textures of signed integers for it to read and write: the signed distance field of a 2D viewport is empty there.");
+			return false;
+		}
+	}
+#endif
+	const StageInfo *stage = &pipeline->shader->compute;
+	uint32_t registers = PM4_COMPUTE_USER_DATA_0;
+	PM4Stream &stream = p_command_buffer->stream;
+
+	if (p_command_buffer->compute_pipeline_changed) {
+		stream.append(pipeline->commands.ptr(), pipeline->commands.size());
+		p_command_buffer->compute_pipeline_changed = false;
+		p_command_buffer->compute_sets_changed = true;
+		p_command_buffer->compute_push_constants_changed = true;
+	}
+	if (p_command_buffer->compute_sets_changed) {
+		if (!_write_sets(p_command_buffer, pipeline, &stage, &registers, 1, p_command_buffer->compute_sets)) {
+			return false;
+		}
+		p_command_buffer->compute_sets_changed = false;
+	}
+	if (p_command_buffer->compute_push_constants_changed) {
+		if (!_write_push_constants(p_command_buffer, pipeline, &stage, &registers, 1)) {
+			return false;
+		}
+		p_command_buffer->compute_push_constants_changed = false;
+	}
+
+	// (after Mesa's radv_emit_dispatch_packets, for its queue that draws.)
+	r_initiator = PM4_DISPATCH_COMPUTE_SHADER | PM4_DISPATCH_ANY_ORDER;
+#ifndef PS5_EMULATOR_ENABLED
+	// (an emulator says that it does not know the bit, and starts at zero.)
+	r_initiator |= PM4_DISPATCH_START_AT_ZERO;
+#endif
+	if (stage->record.wave_size == 32) {
+		r_initiator |= PM4_DISPATCH_WAVE32;
+	}
+	return !stream.failed;
+}
+
 void RenderingDeviceDriverAGC::command_compute_dispatch(CommandBufferID p_cmd_buffer, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) {
-	// TODO(agc): The packet that runs the compute shader for this many groups.
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	uint32_t initiator = 0;
+	_write_sync(command_buffer);
+	if (!_write_compute_bindings(command_buffer, initiator)) {
+		return;
+	}
+	// A stage that asks how many groups there are is given the numbers.
+	const AGCShaderStage &record = command_buffer->compute_pipeline->shader->compute.record;
+	uint32_t count = 0;
+	int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_CS_GRID_SIZE, &count);
+	if (at >= 0 && count == 3) {
+		uint32_t groups[3] = { p_x_groups, p_y_groups, p_z_groups };
+		command_buffer->stream.set_registers(PM4_SET_SH_REG, PM4_COMPUTE_USER_DATA_0 + at, groups, 3);
+	}
+	command_buffer->stream.dispatch(p_x_groups, p_y_groups, p_z_groups, initiator);
+	// (what is drawn or computed next may be with what was computed.)
+	command_buffer->sync |= SYNC_COMPUTE;
 }
 
 void RenderingDeviceDriverAGC::command_compute_dispatch_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset) {
-	// TODO(agc): The packet that runs the compute shader for as many groups as the buffer says.
+	// Never run: the engine's renderers for the console do not ask for it.
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	const BufferInfo *buffer = (const BufferInfo *)p_indirect_buffer.id;
+	uint32_t initiator = 0;
+	_write_sync(command_buffer);
+	if (buffer == nullptr || p_offset + 12 > buffer->bytes || !_write_compute_bindings(command_buffer, initiator)) {
+		return;
+	}
+	PM4Stream &stream = command_buffer->stream;
+	uint64_t address = (uint64_t)(uintptr_t)buffer->memory + p_offset;
+	const AGCShaderStage &record = command_buffer->compute_pipeline->shader->compute.record;
+	// A stage that asks how many groups there are has its registers loaded
+	// with the three numbers in the buffer (the GPU's LOAD_SH_REG_INDEX).
+	uint32_t count = 0;
+	int at = agc_shader_stage_user_data(&record, AGC_SHADER_UD_CS_GRID_SIZE, &count);
+	if (at >= 0 && count == 3) {
+		uint32_t *w = stream.reserve(5);
+		w[0] = pm4_header(5, PM4_LOAD_SH_REG_INDEX);
+		w[1] = (uint32_t)address;
+		w[2] = (uint32_t)(address >> 32);
+		w[3] = PM4_COMPUTE_USER_DATA_0 + at;
+		w[4] = 3;
+		stream.commit(5);
+	}
+	// Where the buffer is, and then the packet with the place in it (after
+	// Mesa's radv_emit_indirect_buffer and radv_emit_dispatch_packets).
+	uint32_t *w = stream.reserve(7);
+	w[0] = pm4_header(4, PM4_SET_BASE) | PM4_HEADER_COMPUTE;
+	w[1] = 1;
+	w[2] = (uint32_t)address;
+	w[3] = (uint32_t)(address >> 32);
+#ifdef PS5_EMULATOR_ENABLED
+	// (an emulator knows the packet only without what says it is compute's.)
+	w[4] = pm4_header(3, PM4_DISPATCH_INDIRECT);
+#else
+	w[4] = pm4_header(3, PM4_DISPATCH_INDIRECT) | PM4_HEADER_COMPUTE;
+#endif
+	w[5] = 0;
+	w[6] = initiator;
+	stream.commit(7);
+	command_buffer->sync |= SYNC_COMPUTE;
 }
 
 // ----- PIPELINE -----
 
 RDD::PipelineID RenderingDeviceDriverAGC::compute_pipeline_create(ShaderID p_shader, VectorView<PipelineSpecializationConstant> p_specialization_constants) {
-	// TODO(agc): The shader's compute stage, with the size of its groups.
-	return PipelineID(memnew(PipelineInfo));
+	ShaderInfo *shader = (ShaderInfo *)p_shader.id;
+	ERR_FAIL_COND_V_MSG(!shader->compute.present || shader->compute.system == nullptr, PipelineID(), "A compute pipeline's shader is to have a compute stage.");
+	const AGCShaderStage &compute = shader->compute.record;
+	// (the GPU has this many registers for what a compute stage is given.)
+	ERR_FAIL_COND_V_MSG(compute.user_sgpr_count > 16, PipelineID(), "A compute stage expects more registers than the GPU has for one.");
+
+	PipelineInfo *pipeline = memnew(PipelineInfo);
+	pipeline->shader = shader;
+	if (!_pipeline_constants(pipeline, p_specialization_constants)) {
+		memdelete(pipeline);
+		ERR_FAIL_V_MSG(PipelineID(), "Out of the memory that the GPU reads.");
+	}
+
+	// The registers of the stage: where its code is, what it uses of the GPU
+	// and how many threads a group of it has (after Mesa's
+	// radv_emit_compute_shader).
+	LocalVector<uint32_t> &commands = pipeline->commands;
+	auto set = [&commands](uint32_t p_register, uint32_t p_value) {
+		commands.push_back(pm4_header(3, PM4_SET_SH_REG));
+		commands.push_back(p_register);
+		commands.push_back(p_value);
+	};
+	const agc_shader *system = shader->compute.system;
+	set(system->program[0].offset, system->program[0].value);
+	set(system->program[1].offset, system->program[1].value);
+	set(PM4_COMPUTE_PGM_RSRC1, compute.rsrc1);
+	set(PM4_COMPUTE_PGM_RSRC2, compute.rsrc2);
+	set(PM4_COMPUTE_PGM_RSRC3, compute.rsrc3);
+	set(PM4_COMPUTE_RESOURCE_LIMITS, compute.compute_resource_limits);
+	commands.push_back(pm4_header(5, PM4_SET_SH_REG));
+	commands.push_back(PM4_COMPUTE_NUM_THREAD_X);
+	commands.push_back(compute.compute_num_thread[0]);
+	commands.push_back(compute.compute_num_thread[1]);
+	commands.push_back(compute.compute_num_thread[2]);
+	// (the stage's first two registers are for its scratch memory, which no
+	// shader of the engine's has: see AGC_SHADER_UD_SCRATCH_RING_OFFSETS.)
+	uint32_t count = 0;
+	int at = agc_shader_stage_user_data(&compute, AGC_SHADER_UD_SCRATCH_RING_OFFSETS, &count);
+	if (at >= 0 && count == 2) {
+		commands.push_back(pm4_header(4, PM4_SET_SH_REG));
+		commands.push_back(PM4_COMPUTE_USER_DATA_0 + at);
+		commands.push_back(0);
+		commands.push_back(0);
+	}
+	return PipelineID(pipeline);
 }
 
 /********************/
@@ -3552,9 +4182,10 @@ void RenderingDeviceDriverAGC::command_insert_breadcrumb(CommandBufferID p_cmd_b
 void RenderingDeviceDriverAGC::begin_segment(uint32_t p_frame_index, uint32_t p_frames_drawn) {
 	// The streams that the GPU was given long enough ago have been read.
 	MutexLock lock(retired_mutex);
+	uint32_t reached = *(const volatile uint32_t *)&labels[LABEL_SUBMITTED];
 	segment++;
 	for (uint32_t i = 0; i < retired_streams.size();) {
-		if (retired_streams[i].segment + retired_segments <= segment) {
+		if (retired_streams[i].segment + retired_segments <= segment && (int32_t)(reached - retired_streams[i].submission) >= 0) {
 			_memory_free(retired_streams[i].memory, retired_streams[i].bytes);
 			retired_streams.remove_at_unordered(i);
 		} else {
@@ -3663,6 +4294,10 @@ uint64_t RenderingDeviceDriverAGC::limit_get(Limit p_limit) {
 
 uint64_t RenderingDeviceDriverAGC::api_trait_get(ApiTrait p_trait) {
 	switch (p_trait) {
+		case API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP:
+			// (the rows of what is copied to a texture are as far apart as
+			// the texture's own, so that a level is one copy.)
+			return 256;
 		case API_TRAIT_HONORS_PIPELINE_BARRIERS:
 			// (see command_pipeline_barrier.)
 			return false;

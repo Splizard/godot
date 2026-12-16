@@ -77,6 +77,9 @@ protected:
 	RBSet<String> shader_paths_processed;
 	HashMap<String, WorkResult> shader_work_results;
 	Mutex shader_work_results_mutex;
+	// The cache files that have a shader which could not be compiled: they are
+	// not exported, and the export is said to have failed.
+	HashSet<String> shader_paths_failed;
 	LocalVector<ShaderGroupItem> shader_group_items;
 	RenderingShaderContainerFormat *shader_container_format = nullptr;
 	String shader_container_driver;

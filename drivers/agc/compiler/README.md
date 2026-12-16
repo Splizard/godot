@@ -66,9 +66,14 @@ The top of `agcsc.c` says what a request is and what the output is.
 One more variable is for whoever runs the tool to set, and only for an
 emulator of the console that lacks instructions: with `RADV_EMULATED_GPU=1`
 the code has no multiply that makes zero of zero times anything (the GPU's
-`v_mul_legacy_f32`, which a power and a sign are otherwise compiled to) and
-no `s_or_saveexec`, and a pixel shader takes 11 bits of what it is given as
-the layer it draws to (13 otherwise). Zero to the power of zero is then not
+`v_mul_legacy_f32`, which a power and a sign are otherwise compiled to), no
+`s_or_saveexec`, no `v_mad_u32_u16`, no `v_swap_b32` and no add or subtract
+of integers that clamps what it makes (which a division by a constant is
+otherwise compiled to), no instruction that writes a part of a register (a
+shift whose result is masked to a byte), and a pixel shader takes 11 bits of
+what it is given as the layer it draws to (13 otherwise), and a texture that is
+one of an array, chosen where the shader runs, is read by a branch for each
+of the array's. Zero to the power of zero is then not
 a number, where it is one without the variable, so it is not for code that a
 console runs.
 

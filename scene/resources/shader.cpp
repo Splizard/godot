@@ -251,6 +251,27 @@ void Shader::get_default_texture_parameter_list(List<StringName> *r_textures) co
 	}
 }
 
+void Shader::set_made_by_engine(bool p_made_by_engine) {
+	MutexLock lock(engine_shaders_mutex);
+	made_by_engine = p_made_by_engine;
+	if (p_made_by_engine) {
+		engine_shaders.insert(this);
+	} else {
+		engine_shaders.erase(this);
+	}
+}
+
+void Shader::get_shaders_made_by_engine(List<Ref<Shader>> *r_shaders) {
+	MutexLock lock(engine_shaders_mutex);
+	for (Shader *shader : engine_shaders) {
+		// (one that is being freed is not given.)
+		Ref<Shader> reference(shader);
+		if (reference.is_valid()) {
+			r_shaders->push_back(reference);
+		}
+	}
+}
+
 bool Shader::is_text_shader() const {
 	return true;
 }
@@ -300,6 +321,10 @@ Shader::Shader() {
 }
 
 Shader::~Shader() {
+	if (made_by_engine) {
+		MutexLock lock(engine_shaders_mutex);
+		engine_shaders.erase(this);
+	}
 	if (shader_rid.is_valid()) {
 		ERR_FAIL_NULL(RenderingServer::get_singleton());
 		RenderingServer::get_singleton()->free_rid(shader_rid);

@@ -161,6 +161,9 @@ bool agc_shader_create(agc_shader *r_shader, uint8_t p_type, const uint32_t *p_c
 	uint32_t program;
 	agc_shader_header *created = NULL;
 	switch (p_type) {
+		case AGC_SHADER_COMPUTE:
+			program = 0x20C; // COMPUTE_PGM_LO
+			break;
 		case AGC_SHADER_PIXEL:
 			program = 0x8; // SPI_SHADER_PGM_LO_PS
 			break;

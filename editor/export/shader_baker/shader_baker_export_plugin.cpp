@@ -38,6 +38,7 @@
 #include "editor/editor_node.h"
 #include "scene/3d/label_3d.h"
 #include "scene/3d/sprite_3d.h"
+#include "scene/resources/shader.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
@@ -182,6 +183,24 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 
 	material_storage->shader_embedded_set_unlock();
 
+	// Include the shaders that the engine makes of its own source when it
+	// starts (those of nodes and controls), which no file of the project names.
+	List<Ref<Shader>> engine_shaders;
+	Shader::get_shaders_made_by_engine(&engine_shaders);
+	for (const Ref<Shader> &shader : engine_shaders) {
+		RID rid = shader->get_rid();
+		if (rid.is_null()) {
+			continue;
+		}
+		RendererRD::MaterialStorage::ShaderData *shader_data = material_storage->shader_get_data(rid);
+		if (shader_data != nullptr) {
+			Pair<ShaderRD *, RID> shader_version_pair = shader_data->get_native_shader_and_version();
+			if (shader_version_pair.first != nullptr) {
+				_customize_shader_version(shader_version_pair.first, shader_version_pair.second);
+			}
+		}
+	}
+
 	return true;
 }
 
@@ -231,6 +250,18 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 		// Wait for all shader compilation tasks of the group to be finished.
 		for (WorkerThreadPool::TaskID task_id : group_item.variant_tasks) {
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+		}
+
+		bool failed = false;
+		{
+			MutexLock lock(shader_work_results_mutex);
+			failed = shader_paths_failed.has(group_item.cache_path);
+		}
+		if (failed) {
+			// A file with a shader missing would be taken for a whole one by the
+			// exports that follow, and by the exported project.
+			shader_paths_processed.erase(group_item.cache_path);
+			continue;
 		}
 
 		if (!tasks_cancelled) {
@@ -284,6 +315,16 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 		}
 	}
 
+	if (!shader_paths_failed.is_empty()) {
+		String message = vformat("%d shader cache files have shaders that could not be compiled for the driver \"%s\", and were left out: the exported project will lack them.", shader_paths_failed.size(), shader_container_driver);
+		ERR_PRINT(message);
+		Ref<EditorExportPlatform> platform = get_export_platform();
+		if (platform.is_valid()) {
+			platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_ERROR, get_name(), message);
+		}
+	}
+
+	shader_paths_failed.clear();
 	shader_paths_processed.clear();
 	shader_work_results.clear();
 	shader_group_items.clear();
@@ -300,6 +341,24 @@ Ref<Resource> ShaderBakerExportPlugin::_customize_resource(const Ref<Resource> &
 		RID material_rid = material->get_rid();
 		if (material_rid.is_valid()) {
 			RendererRD::MaterialStorage::ShaderData *shader_data = singleton->material_get_shader_data(material_rid);
+			if (shader_data != nullptr) {
+				Pair<ShaderRD *, RID> shader_version_pair = shader_data->get_native_shader_and_version();
+				if (shader_version_pair.first != nullptr) {
+					_customize_shader_version(shader_version_pair.first, shader_version_pair.second);
+				}
+			}
+		}
+	}
+
+	// A shader's own file too: the files that have materials of it are not
+	// gone through again by an export that follows one in which they were
+	// (they have not changed), so a shader whose code alone was changed
+	// since was left out of that export.
+	Ref<Shader> shader = p_resource;
+	if (shader.is_valid()) {
+		RID shader_rid = shader->get_rid();
+		if (shader_rid.is_valid()) {
+			RendererRD::MaterialStorage::ShaderData *shader_data = singleton->shader_get_data(shader_rid);
 			if (shader_data != nullptr) {
 				Pair<ShaderRD *, RID> shader_version_pair = shader_data->get_native_shader_and_version();
 				if (shader_version_pair.first != nullptr) {
@@ -443,6 +502,7 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
 	if (!tasks_cancelled) {
 		// Only process the item if the tasks haven't been cancelled by the user yet.
 		Vector<RD::ShaderStageSPIRVData> spirv_data = ShaderRD::compile_stages(p_work_item.stage_sources, p_work_item.dynamic_buffers);
+		bool compiled = false;
 		if (unlikely(spirv_data.is_empty())) {
 			ERR_PRINT("Unable to retrieve SPIR-V data for shader.");
 		} else {
@@ -458,7 +518,12 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
 					MutexLock lock(shader_work_results_mutex);
 					shader_work_results[p_work_item.cache_path].variant_data.ptrw()[p_work_item.variant] = shader_bytes;
 				}
+				compiled = true;
 			}
+		}
+		if (!compiled) {
+			MutexLock lock(shader_work_results_mutex);
+			shader_paths_failed.insert(p_work_item.cache_path);
 		}
 	}
 

@@ -428,6 +428,18 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 		}
 
 		if (node) {
+			if (!missing_node) {
+				// A node of a scene that this one instantiates, whose class is
+				// not available either: it stopped recording as that scene
+				// finished, and what this scene sets on it is to be kept too
+				// (it was dropped, so a scene saved or exported without an
+				// extension lost what it set on its instances of the
+				// extension's nodes: where they are, for one).
+				missing_node = Object::cast_to<MissingNode>(node);
+				if (missing_node) {
+					missing_node->set_recording_properties(true);
+				}
+			}
 			if (i < ids.size()) {
 				node->set_unique_scene_id(ids[i]);
 			}
@@ -763,7 +775,17 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			callable = callable.unbind(c.unbinds);
 		}
 
+		// (a node whose class is not available has no signals of its own:
+		// it is told to take the connection for one, so that the scene has
+		// the connection when it is saved again.)
+		MissingNode *missing_from = Object::cast_to<MissingNode>(cfrom);
+		if (missing_from) {
+			missing_from->set_recording_signals(true);
+		}
 		cfrom->connect(snames[c.signal], callable, CONNECT_PERSIST | c.flags | (p_edit_state == GEN_EDIT_STATE_MAIN ? 0 : CONNECT_INHERITED));
+		if (missing_from) {
+			missing_from->set_recording_signals(false);
+		}
 	}
 
 	//Node *s = ret_nodes[0];

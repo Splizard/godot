@@ -34,12 +34,13 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #endif
 
 // RenderingShaderContainerAGC
 
-const uint32_t RenderingShaderContainerAGC::FORMAT_VERSION = 2;
+const uint32_t RenderingShaderContainerAGC::FORMAT_VERSION = 4;
 
 uint32_t RenderingShaderContainerAGC::_format() const {
 	// ("AGCS", as the bytes of a file.)
@@ -303,8 +304,11 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 
 	// The compiler is given the SPIR-V of the stages and what the shader
 	// binds as files, and leaves files, in a directory that is this shader's.
+	// (shaders are compiled by several threads at once, and a temporary
+	// directory's name is the time alone: two that asked in the same
+	// microsecond were given one name, and the second could not make it.)
 	Error err = OK;
-	Ref<DirAccess> directory = DirAccess::create_temp("agc_shader", false, &err);
+	Ref<DirAccess> directory = DirAccess::create_temp(vformat("agc_shader-%d", (uint64_t)Thread::get_caller_id()), false, &err);
 	ERR_FAIL_COND_V_MSG(directory.is_null() || err != OK, false, vformat("Cannot make a temporary directory to compile the shader '%s' in.", name));
 	const String path = directory->get_current_dir();
 
@@ -370,7 +374,17 @@ bool RenderingShaderContainerAGC::_set_code_compiled(const ReflectShader &p_shad
 	arguments.push_back(output_path);
 	String output;
 	int exit_code = -1;
-	err = OS::get_singleton()->execute(p_compiler, arguments, &output, &exit_code, true);
+	// (shaders are compiled by many threads at once, and the system may have
+	// no room to start a program for a moment: it is asked again.)
+	for (int tries = 0; tries < 8; tries++) {
+		output = String();
+		exit_code = -1;
+		err = OS::get_singleton()->execute(p_compiler, arguments, &output, &exit_code, true);
+		if (err == OK) {
+			break;
+		}
+		OS::get_singleton()->delay_usec(50000 << MIN(tries, 4));
+	}
 	const bool failed = err != OK || exit_code != 0;
 	{
 		// Whoever looks into what the compiler does can have its files kept:

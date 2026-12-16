@@ -1,5 +1,5 @@
 diff --git a/src/amd/common/nir/ac_nir.c b/src/amd/common/nir/ac_nir.c
-index 358cf1c..f91f76a 100644
+index 358cf1c..f1be30f 100644
 --- a/src/amd/common/nir/ac_nir.c
 +++ b/src/amd/common/nir/ac_nir.c
 @@ -4,6 +4,7 @@
@@ -10,7 +10,7 @@ index 358cf1c..f91f76a 100644
  #include "ac_gpu_info.h"
  #include "ac_nir.h"
  #include "ac_nir_helpers.h"
-@@ -85,7 +86,10 @@ void ac_nir_set_options(struct radeon_info *info, bool use_llvm,
+@@ -85,7 +86,17 @@ void ac_nir_set_options(struct radeon_info *info, bool use_llvm,
     options->has_pack_32_4x8 = true;
     options->has_pack_half_2x16_rtz = true;
     options->has_bit_test = !use_llvm;
@@ -19,6 +19,13 @@ index 358cf1c..f91f76a 100644
 +    * anything, which this has a power use so that zero to the power of zero is one.) */
 +   options->has_fmulz = !getenv("RADV_EMULATED_GPU");
 +   options->lower_fsign = getenv("RADV_EMULATED_GPU") != NULL;
++   /* (local: nor may it clamp what an add or a subtract of integers makes, which a division
++    * by a constant is otherwise compiled to.) */
++   if (getenv("RADV_EMULATED_GPU")) {
++      options->lower_uadd_sat = true;
++      options->lower_usub_sat = true;
++      options->lower_iadd_sat = true;
++   }
     options->has_msad = true;
     options->has_shfr32 = true;
     options->has_mul24_relaxed = true;
@@ -68,6 +75,52 @@ index 94f68ce..c2088cc 100644
        if (local_exact_and) {
           bld.sop1(Builder::s_or_saveexec, Definition(exact_mask.physReg(), bld.lm),
                    Definition(scc, s1), Definition(exec, bld.lm), wqm_mask, Operand(exec, bld.lm));
+diff --git a/src/amd/compiler/aco_lower_to_hw_instr.cpp b/src/amd/compiler/aco_lower_to_hw_instr.cpp
+index 6d472ee..a1601bf 100644
+--- a/src/amd/compiler/aco_lower_to_hw_instr.cpp
++++ b/src/amd/compiler/aco_lower_to_hw_instr.cpp
+@@ -1525,7 +1525,8 @@ do_swap(lower_context* ctx, Builder& bld, const copy_operation& copy, bool prese
+       assert(op.regClass() == def.regClass());
+       Operand def_as_op = Operand(def.physReg(), def.regClass());
+       Definition op_as_def = Definition(op.physReg(), op.regClass());
+-      if (ctx->program->gfx_level >= GFX9 && def.regClass() == v1) {
++      /* (an emulator of the console has no v_swap_b32: RADV_EMULATED_GPU.) */
++      if (ctx->program->gfx_level >= GFX9 && def.regClass() == v1 && !getenv("RADV_EMULATED_GPU")) {
+          bld.vop1(aco_opcode::v_swap_b32, def, op_as_def, op, def_as_op);
+       } else if (def.regClass() == v1) {
+          assert(def.physReg().byte() == 0 && op.physReg().byte() == 0);
+diff --git a/src/amd/compiler/aco_optimizer.cpp b/src/amd/compiler/aco_optimizer.cpp
+index 183d35c..1791c51 100644
+--- a/src/amd/compiler/aco_optimizer.cpp
++++ b/src/amd/compiler/aco_optimizer.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "aco_builder.h"
+ #include "aco_ir.h"
+ 
+@@ -777,6 +778,8 @@ alu_opt_info_is_valid(opt_ctx& ctx, alu_opt_info& info)
+          info.operands[i].extract[0] = SubdwordSel::dword;
+          continue;
+       } else if (info.opcode == aco_opcode::v_mul_u32_u24 && ctx.program->gfx_level >= GFX10 &&
++                 /* (local: an emulator of the GPU may lack v_mad_u32_u16.) */
++                 !getenv("RADV_EMULATED_GPU") &&
+                  sel.size() == 2 && !sel.sign_extend() &&
+                  !info.operands[!i].extract[0].sign_extend() &&
+                  info.operands[!i].extract[0].size() >= 2 &&
+@@ -3834,6 +3837,10 @@ apply_insert(opt_ctx& ctx, aco_ptr<Instruction>& instr)
+    SubdwordSel sel = parse_insert(def_info.mod_instr);
+    assert(sel);
+ 
++   /* (local: an emulator of the GPU may lack instructions that write a part of a register.) */
++   if (getenv("RADV_EMULATED_GPU"))
++      return false;
++
+    if (!can_use_SDWA(ctx.program->gfx_level, instr, true))
+       return false;
+ 
 diff --git a/src/amd/vulkan/radv_descriptor_set.c b/src/amd/vulkan/radv_descriptor_set.c
 index c8a3c61..d38b8d5 100644
 --- a/src/amd/vulkan/radv_descriptor_set.c
@@ -95,10 +148,75 @@ index 11a02a0..957e899 100644
        if (!pdev->addrlib) {
           result = VK_ERROR_INITIALIZATION_FAILED;
 diff --git a/src/amd/vulkan/radv_shader.c b/src/amd/vulkan/radv_shader.c
-index ae981cf..33ee832 100644
+index ae981cf..4334289 100644
 --- a/src/amd/vulkan/radv_shader.c
 +++ b/src/amd/vulkan/radv_shader.c
-@@ -2848,6 +2848,132 @@ radv_shader_create_uncached(struct radv_device *device, const struct radv_shader
+@@ -452,6 +452,54 @@ ycbcr_conversion_lookup(const void *data, uint32_t set, uint32_t binding, uint32
+    return ycbcr_samplers + array_index;
+ }
+ 
++/* (local: an emulator of the GPU may not follow a read of one of an array of textures that
++ * is chosen where the shader runs, so each is read where the number is its own.) */
++static bool
++emulated_indexed_texture(const nir_instr *instr, const void *data)
++{
++   if (instr->type != nir_instr_type_tex)
++      return false;
++   const nir_tex_instr *tex = nir_instr_as_tex(instr);
++   int at = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++   if (at < 0)
++      return false;
++   nir_deref_instr *deref = nir_src_as_deref(tex->src[at].src);
++   if (deref->deref_type != nir_deref_type_array || nir_src_is_const(deref->arr.index))
++      return false;
++   nir_deref_instr *parent = nir_deref_instr_parent(deref);
++   return parent->deref_type == nir_deref_type_var && glsl_array_size(parent->type) > 0;
++}
++
++static nir_def *
++emulated_indexed_texture_read(nir_builder *b, nir_tex_instr *tex, int at, nir_deref_instr *parent, nir_def *index,
++                              unsigned element, unsigned count)
++{
++   nir_def *rest = NULL;
++   if (element + 1 < count)
++      nir_push_if(b, nir_ieq_imm(b, index, element));
++   nir_tex_instr *copy = nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
++   nir_deref_instr *deref = nir_build_deref_array_imm(b, parent, element);
++   copy->src[at].src = nir_src_for_ssa(&deref->def);
++   nir_builder_instr_insert(b, &copy->instr);
++   if (element + 1 < count) {
++      nir_push_else(b, NULL);
++      rest = emulated_indexed_texture_read(b, tex, at, parent, index, element + 1, count);
++      nir_pop_if(b, NULL);
++      return nir_if_phi(b, &copy->def, rest);
++   }
++   return &copy->def;
++}
++
++static nir_def *
++emulated_indexed_texture_lower(nir_builder *b, nir_instr *instr, void *data)
++{
++   nir_tex_instr *tex = nir_instr_as_tex(instr);
++   int at = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++   nir_deref_instr *deref = nir_src_as_deref(tex->src[at].src);
++   nir_deref_instr *parent = nir_deref_instr_parent(deref);
++   return emulated_indexed_texture_read(b, tex, at, parent, deref->arr.index.ssa, 0, glsl_array_size(parent->type));
++}
++
+ nir_shader *
+ radv_shader_spirv_to_nir(struct radv_device *device, const struct radv_shader_stage *stage,
+                          const struct radv_spirv_to_nir_options *options, bool is_internal)
+@@ -552,6 +600,9 @@ radv_shader_spirv_to_nir(struct radv_device *device, const struct radv_shader_st
+       /* Pick off the single entrypoint that we want */
+       nir_remove_non_entrypoints(nir);
+ 
++      if (getenv("RADV_EMULATED_GPU"))
++         NIR_PASS(_, nir, nir_shader_lower_instructions, emulated_indexed_texture, emulated_indexed_texture_lower, NULL);
++
+       /* Make sure we lower constant initializers on output variables so that
+        * nir_remove_dead_variables below sees the corresponding stores
+        */
+@@ -2848,6 +2899,132 @@ radv_shader_create_uncached(struct radv_device *device, const struct radv_shader
        shader->code_size = bin->code_size;
        shader->exec_size = bin->exec_size;
  

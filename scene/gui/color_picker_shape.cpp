@@ -40,6 +40,7 @@
 
 void ColorPickerShape::init_shaders() {
 	wheel_shader.instantiate();
+	wheel_shader->set_made_by_engine(true);
 	wheel_shader->set_code(R"(
 // ColorPicker wheel shader.
 
@@ -66,6 +67,7 @@ void fragment() {
 )");
 
 	circle_shader.instantiate();
+	circle_shader->set_made_by_engine(true);
 	circle_shader->set_code(R"(
 // ColorPicker circle shader.
 
@@ -91,6 +93,7 @@ void fragment() {
 })");
 
 	circle_ok_color_shader.instantiate();
+	circle_ok_color_shader->set_made_by_engine(true);
 	circle_ok_color_shader->set_code(OK_COLOR_SHADER + R"(
 // ColorPicker ok color hsl circle shader.
 
@@ -115,6 +118,7 @@ void fragment() {
 })");
 
 	rectangle_ok_color_hs_shader.instantiate();
+	rectangle_ok_color_hs_shader->set_made_by_engine(true);
 	rectangle_ok_color_hs_shader->set_code(OK_COLOR_SHADER + R"(
 // ColorPicker ok color hs rectangle shader.
 
@@ -128,6 +132,7 @@ void fragment() {
 })");
 
 	rectangle_ok_color_hl_shader.instantiate();
+	rectangle_ok_color_hl_shader->set_made_by_engine(true);
 	rectangle_ok_color_hl_shader->set_code(OK_COLOR_SHADER + R"(
 // ColorPicker ok color hl rectangle shader.
 

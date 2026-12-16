@@ -232,6 +232,17 @@ void CanvasItemMaterial::_validate_property(PropertyInfo &p_property) const {
 	}
 }
 
+RID CanvasItemMaterial::get_rid() const {
+	// As BaseMaterial3D and ParticleProcessMaterial: the material has its
+	// shader when it is asked for. One that was just loaded has its update
+	// deferred, and an export that bakes shaders asks before that has run.
+	{
+		MutexLock lock(material_mutex);
+		const_cast<CanvasItemMaterial *>(this)->_update_shader();
+	}
+	return Material::get_rid();
+}
+
 RID CanvasItemMaterial::get_shader_rid() const {
 	ERR_FAIL_COND_V(!shader_map.has(current_key), RID());
 	return shader_map[current_key].shader;

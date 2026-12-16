@@ -44,13 +44,26 @@ static inline uint32_t pm4_header(uint32_t p_words, uint32_t p_operation, uint32
 	return 0xC0000000u | (((p_words - 2) & 0x3FFF) << 16) | ((p_operation & 0xFF) << 8) | ((p_code & 0x3F) << 2);
 }
 
+// In a header: the packet is of the compute shader's state, not of a draw's.
+#define PM4_HEADER_COMPUTE 0x2u
+
 // What a packet does.
 enum PM4Operation {
 	PM4_NOP = 0x10, // Nothing: its words are skipped.
+	PM4_SET_BASE = 0x11, // Where the buffers are that the indirect packets that follow give places in.
+	PM4_DISPATCH_DIRECT = 0x15, // Runs the compute shader for a number of groups.
+	PM4_DISPATCH_INDIRECT = 0x16, // Runs the compute shader for the numbers of groups that are in memory.
 	PM4_DRAW_INDEX_2 = 0x27, // Draws the vertices that indices in memory name.
 	PM4_INDEX_TYPE = 0x2A, // How wide the indices of the draws that follow are (PM4IndexType).
 	PM4_DRAW_INDEX_AUTO = 0x2D, // Draws vertices that are numbered from 0, with no indices.
 	PM4_NUM_INSTANCES = 0x2F, // How many times the draws that follow draw.
+	PM4_WAIT_REG_MEM = 0x3C, // Goes no further until a word in memory is what it is compared with.
+	PM4_PFP_SYNC_ME = 0x42, // Has the part of the GPU that reads commands ahead wait for the part that runs them.
+	PM4_EVENT_WRITE = 0x46, // Tells the pipeline of an event (PM4Event).
+	PM4_RELEASE_MEM = 0x49, // Writes a value to memory once an event has gone through the pipeline, with its caches written out.
+	PM4_DMA_DATA = 0x50, // Copies memory to memory, or fills it with a word.
+	PM4_ACQUIRE_MEM = 0x58, // Writes out or forgets what the GPU's caches of memory hold.
+	PM4_LOAD_SH_REG_INDEX = 0x63, // Sets registers of the shaders to words that are in memory.
 	PM4_SET_CONTEXT_REG = 0x69, // Sets registers of what is drawn to and how (PM4ContextRegister).
 	PM4_SET_SH_REG = 0x76, // Sets registers of the shaders (PM4ShaderRegister).
 	PM4_SET_UCONFIG_REG = 0x79, // Sets registers that are neither (PM4UconfigRegister).
@@ -350,7 +363,77 @@ enum PM4ShaderRegister {
 	PM4_SPI_SHADER_USER_DATA_GS_0 = 0x8C,
 	PM4_SPI_SHADER_PGM_LO_ES = 0xC8,
 	PM4_SPI_SHADER_PGM_HI_ES = 0xC9,
+	// The compute shader: the group that it starts at along x, y and z, how
+	// many threads a group has along each (and, in bits 16 and up, how many
+	// the last group has when it is not whole), where its code is, what it
+	// uses of the GPU, and the words of its own, which are 16 at most.
+	PM4_COMPUTE_START_X = 0x204,
+	PM4_COMPUTE_NUM_THREAD_X = 0x207,
+	PM4_COMPUTE_PGM_LO = 0x20C,
+	PM4_COMPUTE_PGM_HI = 0x20D,
+	PM4_COMPUTE_PGM_RSRC1 = 0x212,
+	PM4_COMPUTE_PGM_RSRC2 = 0x213,
+	PM4_COMPUTE_RESOURCE_LIMITS = 0x215,
+	PM4_COMPUTE_PGM_RSRC3 = 0x228,
+	PM4_COMPUTE_USER_DATA_0 = 0x240,
 };
+
+// The last word of a packet that runs the compute shader (the GPU's
+// COMPUTE_DISPATCH_INITIATOR).
+enum PM4DispatchInitiator {
+	PM4_DISPATCH_COMPUTE_SHADER = 1u << 0,
+	// The groups are counted from 0, whatever PM4_COMPUTE_START_X and the two
+	// after it say.
+	PM4_DISPATCH_START_AT_ZERO = 1u << 2,
+	// The waves need not start in the order of their groups.
+	PM4_DISPATCH_ANY_ORDER = 1u << 6,
+	// The shader's code is for waves of 32 lanes.
+	PM4_DISPATCH_WAVE32 = 1u << 15,
+};
+
+// The events of PM4_EVENT_WRITE and PM4_RELEASE_MEM (the GPU's
+// VGT_EVENT_INITIATOR).
+enum PM4Event {
+	// Waits for the compute shaders that are running to end.
+	PM4_EVENT_CS_PARTIAL_FLUSH = 7,
+	// Writes out what the GPU holds back of the colour and the depth targets,
+	// and marks the time that this is done.
+	PM4_EVENT_CACHE_FLUSH_AND_INV_TS = 20,
+	// Marks the time that everything before it has left the pipeline.
+	PM4_EVENT_BOTTOM_OF_PIPE_TS = 40,
+	// The same as PM4_EVENT_CACHE_FLUSH_AND_INV_TS of the depth target alone
+	// and of the colour targets alone, and of what the GPU keeps about each
+	// (which no target of the driver's has, but the event is how the GPU is
+	// told to forget what it had of one).
+	PM4_EVENT_FLUSH_AND_INV_DB_DATA_TS = 43,
+	PM4_EVENT_FLUSH_AND_INV_DB_META = 44,
+	PM4_EVENT_FLUSH_AND_INV_CB_DATA_TS = 45,
+	PM4_EVENT_FLUSH_AND_INV_CB_META = 46,
+};
+
+// What PM4_ACQUIRE_MEM does to the GPU's caches of memory (its GCR_CNTL): the
+// caches nearest the shaders (of a texture's texels, of what a shader's
+// scalar loads read, and the one both go through) forget what they hold, and
+// the cache behind them all is written out to memory, or that and forgets.
+enum PM4CacheControl {
+	PM4_CACHE_METADATA_WRITE = 1u << 4,
+	PM4_CACHE_METADATA_FORGET = 1u << 5,
+	PM4_CACHE_SCALAR_FORGET = 1u << 7,
+	PM4_CACHE_VECTOR_FORGET = 1u << 8,
+	PM4_CACHE_FIRST_FORGET = 1u << 9,
+	PM4_CACHE_SECOND_FORGET = 1u << 14,
+	PM4_CACHE_SECOND_WRITE = 1u << 15,
+	// (the targets' caches first, then these.)
+	PM4_CACHE_IN_ORDER = 1u << 16,
+};
+
+// How a PM4_WAIT_REG_MEM compares (the word in memory is to be equal).
+#define PM4_WAIT_EQUAL 3
+#define PM4_WAIT_MEMORY (1u << 4)
+
+// The most bytes that one PM4_DMA_DATA copies, a multiple of 32 (which the
+// GPU copies fastest).
+#define PM4_DMA_MAX_BYTES 0x3FFFFE0u
 
 // The other registers.
 enum PM4UconfigRegister {
@@ -501,6 +584,113 @@ struct PM4Stream {
 		uint32_t *w = reserve(2);
 		w[0] = pm4_header(2, PM4_NUM_INSTANCES);
 		w[1] = p_instances;
+		commit(2);
+	}
+
+	// Runs the compute shader for p_x by p_y by p_z groups (after Mesa's
+	// radv_emit_dispatch_packets: the header says that the packet is of the
+	// compute shader's state). p_initiator is of PM4DispatchInitiator.
+	void dispatch(uint32_t p_x, uint32_t p_y, uint32_t p_z, uint32_t p_initiator) {
+		uint32_t *w = reserve(5);
+		w[0] = pm4_header(5, PM4_DISPATCH_DIRECT) | PM4_HEADER_COMPUTE;
+		w[1] = p_x;
+		w[2] = p_y;
+		w[3] = p_z;
+		w[4] = p_initiator;
+		commit(5);
+	}
+
+	// Copies p_bytes (PM4_DMA_MAX_BYTES at most) from p_source to
+	// p_destination when the GPU gets here (after Mesa's radv_cs_emit_cp_dma,
+	// for a GPU whose copies go through the cache that its shaders' reads and
+	// writes go through). p_after_write is for a source that an earlier packet
+	// of these wrote, and p_wait has the GPU finish its copies before anything
+	// that follows.
+	void copy_memory(uint64_t p_destination, uint64_t p_source, uint32_t p_bytes, bool p_after_write, bool p_wait) {
+		uint32_t *w = reserve(7);
+		w[0] = pm4_header(7, PM4_DMA_DATA);
+		w[1] = (3u << 20) | (3u << 29) | (p_wait ? 1u << 31 : 0u);
+		w[2] = (uint32_t)p_source;
+		w[3] = (uint32_t)(p_source >> 32);
+		w[4] = (uint32_t)p_destination;
+		w[5] = (uint32_t)(p_destination >> 32);
+		w[6] = (p_bytes & 0x3FFFFFFu) | (p_after_write ? 1u << 30 : 0u);
+		commit(7);
+	}
+
+	// Fills p_bytes at p_destination with p_word, over and over (both are
+	// multiples of four), when the GPU gets here.
+	void fill_memory(uint64_t p_destination, uint32_t p_word, uint32_t p_bytes, bool p_wait) {
+		uint32_t *w = reserve(7);
+		w[0] = pm4_header(7, PM4_DMA_DATA);
+		w[1] = (3u << 20) | (2u << 29) | (p_wait ? 1u << 31 : 0u);
+		w[2] = p_word;
+		w[3] = 0;
+		w[4] = (uint32_t)p_destination;
+		w[5] = (uint32_t)(p_destination >> 32);
+		w[6] = p_bytes & 0x3FFFFFFu;
+		commit(7);
+	}
+
+	// (the partial flushes have their own way of being counted by the GPU.)
+	void event(PM4Event p_event) {
+		uint32_t *w = reserve(2);
+		w[0] = pm4_header(2, PM4_EVENT_WRITE);
+		w[1] = (uint32_t)p_event | ((p_event == PM4_EVENT_CS_PARTIAL_FLUSH ? 4u : 0u) << 8);
+		commit(2);
+	}
+
+	// Writes p_value to the word at p_address once p_event has gone through
+	// the pipeline and the write has got to memory (after Mesa's
+	// radv_cs_emit_write_event_eop). p_caches is what is done to the caches
+	// of memory with it, as the bits of this packet (12 to 23).
+	void release_memory(PM4Event p_event, uint32_t p_caches, uint64_t p_address, uint32_t p_value) {
+		uint32_t *w = reserve(8);
+		w[0] = pm4_header(8, PM4_RELEASE_MEM);
+		w[1] = (uint32_t)p_event | (5u << 8) | p_caches;
+		// (to memory, a value of 32 bits, sent once the write is confirmed.)
+		w[2] = (3u << 24) | (1u << 29);
+		w[3] = (uint32_t)p_address;
+		w[4] = (uint32_t)(p_address >> 32);
+		w[5] = p_value;
+		w[6] = 0;
+		w[7] = 0;
+		commit(8);
+	}
+
+	// Goes no further until the word at p_address is p_value (after Mesa's
+	// ac_emit_cp_wait_mem).
+	void wait_memory(uint64_t p_address, uint32_t p_value) {
+		uint32_t *w = reserve(7);
+		w[0] = pm4_header(7, PM4_WAIT_REG_MEM);
+		w[1] = PM4_WAIT_MEMORY | PM4_WAIT_EQUAL;
+		w[2] = (uint32_t)p_address;
+		w[3] = (uint32_t)(p_address >> 32);
+		w[4] = p_value;
+		w[5] = 0xFFFFFFFFu;
+		w[6] = 4;
+		commit(7);
+	}
+
+	// Does p_control (of PM4CacheControl) to the caches of all of memory, and
+	// waits for it to be done.
+	void acquire_memory(uint32_t p_control) {
+		uint32_t *w = reserve(8);
+		w[0] = pm4_header(8, PM4_ACQUIRE_MEM);
+		w[1] = 0;
+		w[2] = 0xFFFFFFFFu;
+		w[3] = 0xFFFFFFu;
+		w[4] = 0;
+		w[5] = 0;
+		w[6] = 0xA;
+		w[7] = p_control;
+		commit(8);
+	}
+
+	void sync_readers() {
+		uint32_t *w = reserve(2);
+		w[0] = pm4_header(2, PM4_PFP_SYNC_ME);
+		w[1] = 0;
 		commit(2);
 	}
 

@@ -221,6 +221,7 @@ Ref<Shader> GraphEdit::default_connections_shader;
 
 void GraphEdit::init_shaders() {
 	default_connections_shader.instantiate();
+	default_connections_shader->set_made_by_engine(true);
 	default_connections_shader->set_code(R"(
 // Connection lines shader.
 shader_type canvas_item;

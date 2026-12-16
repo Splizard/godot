@@ -64,6 +64,12 @@ private:
 
 	HashMap<StringName, HashMap<int, Ref<Texture>>> default_textures;
 
+	// The shaders that the engine itself makes of source it has, which no file
+	// of a project names (see set_made_by_engine).
+	static inline HashSet<Shader *> engine_shaders;
+	static inline Mutex engine_shaders_mutex;
+	bool made_by_engine = false;
+
 	void _check_shader_rid() const;
 	void _dependency_changed();
 	void _recompile();
@@ -98,6 +104,13 @@ public:
 	void get_default_texture_parameter_list(List<StringName> *r_textures) const;
 
 	virtual bool is_text_shader() const;
+
+	// Says that the shader is one that the engine makes whenever it starts,
+	// from source of its own. An export that bakes shaders bakes these with
+	// those of the project's files, as an exported project may use them where
+	// shaders cannot be compiled.
+	void set_made_by_engine(bool p_made_by_engine);
+	static void get_shaders_made_by_engine(List<Ref<Shader>> *r_shaders);
 
 	virtual RID get_rid() const override;
 

@@ -73,6 +73,7 @@ typedef struct {
 
 // The kinds of shader, as the system numbers them (the vertex shader of a
 // pipeline without tessellation is its "geometry" stage).
+#define AGC_SHADER_COMPUTE 0
 #define AGC_SHADER_PIXEL 1
 #define AGC_SHADER_VERTEX 2
 
