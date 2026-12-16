@@ -92,7 +92,4 @@ for directory, _, files in sorted(os.walk(Dir(mesa_dir).abspath)):
             continue
         env_compiler.add_source_files(compiler_obj, mesa_dir + path + "/" + file)
 
-if env["agc"]:
-    env.drivers_sources += compiler_obj
-else:
-    env.editor_sources += compiler_obj
+env.drivers_sources += compiler_obj

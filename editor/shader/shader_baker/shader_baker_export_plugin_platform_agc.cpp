@@ -34,7 +34,7 @@
 
 RenderingShaderContainerFormat *ShaderBakerExportPluginPlatformAGC::create_shader_container_format(const Ref<EditorExportPlatform> &p_platform, const Ref<EditorExportPreset> &p_preset) {
 	// (for an engine that was built with ps5_emulator=yes.)
-	const bool emulated_gpu = p_preset->get_custom_features().remove_char(' ').split(",").has("ps5_emulator");
+	const bool emulated_gpu = p_preset->get("shader_baker/emulator");
 	return memnew(RenderingShaderContainerFormatAGC(emulated_gpu));
 }
 

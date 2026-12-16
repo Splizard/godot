@@ -124,6 +124,8 @@ public:
 	virtual bool surface_get_needs_resize(SurfaceID p_surface) const = 0;
 	virtual void surface_destroy(SurfaceID p_surface) = 0;
 	virtual bool is_debug_utils_enabled() const = 0;
+	// Whether there is a GPU, to compute with: one that is only made to find out what would be drawn has none.
+	virtual bool has_gpu() const { return true; }
 
 	String get_driver_and_device_memory_report() const;
 

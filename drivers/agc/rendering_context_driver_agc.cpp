@@ -154,6 +154,14 @@ bool RenderingContextDriverAGC::is_debug_utils_enabled() const {
 	return false;
 }
 
+bool RenderingContextDriverAGC::has_gpu() const {
+#ifdef AGC_NO_GPU
+	return false;
+#else
+	return true;
+#endif
+}
+
 RenderingContextDriverAGC::RenderingContextDriverAGC() {
 }
 

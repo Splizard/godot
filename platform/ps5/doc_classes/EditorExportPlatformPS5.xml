@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="EditorExportPlatformPS5" inherits="EditorExportPlatformConsole" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Exporter for the PlayStation 5.
+	</brief_description>
+	<description>
+		An export is the project's pack alone (a [code].pck[/code] or a [code].zip[/code]): the program that reads it is linked with the console's toolchain, outside of the editor.
+		The shaders of the project, and those of its renderer, are always compiled for the console's GPU and put in the pack. The editor has to run with the project's renderer for that: with [code]--headless --rendering-driver agc[/code] it does on a computer with any GPU, or none, and has exactly the shaders that the console asks for.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="shader_baker/emulator" type="bool" setter="" getter="">
+			If [code]true[/code], shaders are compiled without the instructions that emulators of the console lack. For an engine that was built with [code]ps5_emulator=yes[/code].
+		</member>
+		<member name="texture_format/etc2_astc" type="bool" setter="" getter="">
+			If [code]true[/code], project textures are exported in the ETC2/ASTC format.
+		</member>
+		<member name="texture_format/s3tc_bptc" type="bool" setter="" getter="">
+			If [code]true[/code], project textures are exported in the S3TC/BPTC format.
+		</member>
+	</members>
+</class>

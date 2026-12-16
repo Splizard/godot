@@ -9296,6 +9296,10 @@ void RenderingDevice::_set_max_fps(int p_max_fps) {
 }
 
 RenderingDevice *RenderingDevice::create_local_device() {
+	if (!context->has_gpu()) {
+		// What is computed with a local device is read back, and would be nothing.
+		return nullptr;
+	}
 	RenderingDevice *rd = memnew(RenderingDevice);
 	if (rd->initialize(context) != OK) {
 		memdelete(rd);

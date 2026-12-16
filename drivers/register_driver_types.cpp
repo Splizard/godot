@@ -38,12 +38,25 @@
 #include "drivers/accesskit/accessibility_server_accesskit.h"
 #endif
 
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+#include "drivers/agc/rendering_context_driver_agc.h"
+#include "servers/display/display_server_headless.h"
+
+static RenderingContextDriver *create_agc_context() {
+	return memnew(RenderingContextDriverAGC);
+}
+#endif
+
 static Ref<ImageLoaderPNG> image_loader_png;
 static Ref<ResourceSaverPNG> resource_saver_png;
 
 void register_core_driver_types() {
 #ifdef ACCESSKIT_ENABLED
 	AccessibilityServerAccessKit::register_create_func();
+#endif
+
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+	DisplayServerHeadless::create_agc_context_func = create_agc_context;
 #endif
 
 	image_loader_png.instantiate();

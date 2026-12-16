@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifndef AGC_NO_GPU // (an editor has agc_no_gpu.c.)
+
 #include "agc.h"
 
 #include <string.h>
@@ -217,3 +219,5 @@ bool agc_flip_status(int p_handle, uint64_t *r_count, int32_t *r_pending) {
 void agc_sleep(uint32_t p_microseconds) {
 	sceKernelUsleep(p_microseconds);
 }
+
+#endif // AGC_NO_GPU

@@ -36,16 +36,18 @@
 #include "core/os/memory.h"
 #include "core/string/print_string.h"
 
+// (how wide a row of a texture is in memory: a multiple of this many bytes.)
+static const uint32_t PITCH_BYTES = 256;
+
+#ifndef AGC_NO_GPU
 // How much memory the GPU and the program share: the driver asks for the
 // first of these that the console has.
 static const uint64_t MEMORY_BYTES[] = { 1ull << 30, 1ull << 29, 1ull << 28, 1ull << 27, 1ull << 26 };
 
-// (how wide a row of a texture is in memory: a multiple of this many bytes.)
-static const uint32_t PITCH_BYTES = 256;
-
 // Where the memory that the GPU reads is asked to be: shaders are given the
 // low 32 bits of an address, and were compiled with these as the rest.
 static const uint64_t MEMORY_ADDRESS = (uint64_t)AGC_SHADER_ADDRESS_HIGH << 32;
+#endif
 
 // (how many words a stream of commands starts with room for.)
 static const uint32_t STREAM_WORDS = 4096;
@@ -604,6 +606,7 @@ static void buffer_descriptor(const uint8_t *p_memory, uint64_t p_bytes, uint32_
 Error RenderingDeviceDriverAGC::initialize(uint32_t p_device_index, uint32_t p_frame_count) {
 	ERR_FAIL_COND_V_MSG(!agc_start(), ERR_CANT_CREATE, "The console's graphics library did not start.");
 
+#ifndef AGC_NO_GPU
 	for (uint64_t bytes : MEMORY_BYTES) {
 		memory.base = (uint8_t *)agc_memory_map(bytes, (void *)(uintptr_t)MEMORY_ADDRESS);
 		if (memory.base != nullptr) {
@@ -618,6 +621,7 @@ Error RenderingDeviceDriverAGC::initialize(uint32_t p_device_index, uint32_t p_f
 	uint64_t first = (uint64_t)(uintptr_t)memory.base;
 	uint64_t last = first + memory.bytes - 1;
 	ERR_FAIL_COND_V_MSG((first >> 32) != AGC_SHADER_ADDRESS_HIGH || (last >> 32) != AGC_SHADER_ADDRESS_HIGH, ERR_CANT_CREATE, vformat("The memory that the GPU reads is at 0x%x, where shaders do not look for it.", first));
+#endif
 	frame_count = MAX(p_frame_count, 1u);
 
 	// (a stream that the GPU was given is kept for as long as the engine keeps
@@ -644,6 +648,16 @@ uint8_t *RenderingDeviceDriverAGC::_memory_allocate(uint64_t p_bytes, uint64_t p
 	uint64_t bytes = align_up(MAX(p_bytes, (uint64_t)1), Memory::GRANULARITY);
 	uint64_t alignment = MAX(p_alignment, Memory::GRANULARITY);
 
+#ifdef AGC_NO_GPU
+	// (no GPU reads it, so it may be anywhere. What a GPU would have written
+	// to it is read as zero.)
+	uint8_t *allocated = (uint8_t *)::Memory::alloc_aligned_static(bytes, alignment);
+	if (allocated != nullptr) {
+		memset(allocated, 0, bytes);
+		*r_bytes = bytes;
+	}
+	return allocated;
+#else
 	MutexLock lock(memory.mutex);
 	// (the region starts on a multiple of any alignment asked for here, so
 	// what is aligned from its start is aligned.)
@@ -670,12 +684,16 @@ uint8_t *RenderingDeviceDriverAGC::_memory_allocate(uint64_t p_bytes, uint64_t p
 		return memory.base + start;
 	}
 	return nullptr;
+#endif
 }
 
 void RenderingDeviceDriverAGC::_memory_free(uint8_t *p_memory, uint64_t p_bytes) {
 	if (p_memory == nullptr || p_bytes == 0) {
 		return;
 	}
+#ifdef AGC_NO_GPU
+	::Memory::free_aligned_static(p_memory);
+#else
 	uint64_t offset = p_memory - memory.base;
 
 	MutexLock lock(memory.mutex);
@@ -694,6 +712,7 @@ void RenderingDeviceDriverAGC::_memory_free(uint8_t *p_memory, uint64_t p_bytes)
 		memory.unused.remove_at(at);
 	}
 	memory.used -= p_bytes;
+#endif
 }
 
 /*****************/
@@ -1577,6 +1596,11 @@ Error RenderingDeviceDriverAGC::command_queue_execute_and_present(CommandQueueID
 			result = FAILED;
 		}
 	}
+
+#ifdef AGC_NO_GPU
+	// (all that was submitted is as good as done.)
+	labels[LABEL_SUBMITTED] = submissions;
+#endif
 
 	// Wait for the screen to show what was drawn (for up to two seconds), so
 	// that the picture that is drawn next is not the one being shown.

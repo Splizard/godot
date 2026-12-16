@@ -27,7 +27,9 @@ def get_opts():
 
 
 def get_doc_classes():
-    return []
+    return [
+        "EditorExportPlatformSwitch",
+    ]
 
 
 def get_doc_path():

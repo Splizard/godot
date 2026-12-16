@@ -5,6 +5,12 @@ Import("env")
 
 env_agc = env.Clone()
 
+if not env["agc"]:
+    # An editor has the driver with no GPU (agc_no_gpu.c): it runs its renderer
+    # with it to bake a project's shaders (--headless --rendering-driver agc),
+    # whatever GPU the computer has, or none.
+    env_agc.Append(CPPDEFINES=["AGC_NO_GPU"])
+
 # The driver, and what it has of the system in C (agc.c).
 driver_obj = []
 env_agc.add_source_files(driver_obj, "*.cpp")

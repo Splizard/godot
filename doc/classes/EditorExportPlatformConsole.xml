@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="EditorExportPlatformConsole" inherits="EditorExportPlatform" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Base class for the exporters for game consoles.
+	</brief_description>
+	<description>
+		An export is the project's pack alone (a [code].pck[/code] or a [code].zip[/code]): the program that reads it is linked with the console's toolchain, outside of the editor.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

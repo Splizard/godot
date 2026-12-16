@@ -25,7 +25,9 @@ def get_opts():
 
 
 def get_doc_classes():
-    return []
+    return [
+        "EditorExportPlatformPS5",
+    ]
 
 
 def get_doc_path():

@@ -35,25 +35,42 @@
 #include "servers/display/native_menu.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
 
-#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && defined(VULKAN_ENABLED)
+#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && (defined(VULKAN_ENABLED) || defined(AGC_SHADER_CONTAINER_ENABLED))
+#define HEADLESS_RENDERING_ENABLED
 #include "core/os/os.h"
-#include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/rendering_device.h"
+#ifdef VULKAN_ENABLED
+#include "drivers/vulkan/rendering_context_driver_vulkan.h"
+#endif
 #endif
 
 DisplayServer *DisplayServerHeadless::create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error) {
 	r_error = OK;
 	DisplayServerHeadless *display_server = memnew(DisplayServerHeadless());
 
-#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && defined(VULKAN_ENABLED)
-	// An editor that is told on its command line to render with Vulkan while
-	// it has no display (--headless --rendering-driver vulkan) gets a rendering
+#ifdef HEADLESS_RENDERING_ENABLED
+	// An editor that is told on its command line what to render with while it
+	// has no display (--headless --rendering-driver vulkan) gets a rendering
 	// device that draws to no screen, and the renderers that draw with one:
 	// nothing is seen, but the renderers' shaders are there to be baked when a
-	// project is exported (see ShaderBakerExportPlugin).
-	if (p_rendering_driver == "vulkan" && OS::get_singleton()->get_current_rendering_driver_name_source() == OS::RENDERING_SOURCE_COMMANDLINE) {
-		RenderingContextDriver *context = memnew(RenderingContextDriverVulkan);
+	// project is exported (see ShaderBakerExportPlugin). For the PlayStation 5
+	// it is the console's own driver with no GPU (agc, see agc_no_gpu.c), which
+	// takes nothing of the computer.
+	RenderingContextDriver *context = nullptr;
+	if (OS::get_singleton()->get_current_rendering_driver_name_source() == OS::RENDERING_SOURCE_COMMANDLINE) {
+#ifdef VULKAN_ENABLED
+		if (p_rendering_driver == "vulkan") {
+			context = memnew(RenderingContextDriverVulkan);
+		}
+#endif
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+		if (p_rendering_driver == "agc" && create_agc_context_func != nullptr) {
+			context = create_agc_context_func();
+		}
+#endif
+	}
+	if (context != nullptr) {
 		RenderingDevice *device = nullptr;
 		if (context->initialize() == OK) {
 			device = memnew(RenderingDevice);
@@ -101,7 +118,7 @@ DisplayServerHeadless::~DisplayServerHeadless() {
 		memdelete(native_menu);
 		native_menu = nullptr;
 	}
-#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && defined(VULKAN_ENABLED)
+#ifdef HEADLESS_RENDERING_ENABLED
 	if (rendering_device) {
 		memdelete(rendering_device);
 		rendering_device = nullptr;

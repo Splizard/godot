@@ -72,6 +72,7 @@ public:
 	virtual bool surface_get_needs_resize(SurfaceID p_surface) const override;
 	virtual void surface_destroy(SurfaceID p_surface) override;
 	virtual bool is_debug_utils_enabled() const override;
+	virtual bool has_gpu() const override;
 
 	RenderingContextDriverAGC();
 	virtual ~RenderingContextDriverAGC() override;

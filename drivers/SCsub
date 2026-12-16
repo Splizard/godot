@@ -61,6 +61,9 @@ if env["rendering_device"]:
             print_error("Target platform '{}' does not support the AGC rendering driver".format(env["platform"]))
             Exit(255)
         SConscript("agc/SCsub")
+    elif env["agc_shader_container"]:
+        # (for an editor on any platform, without the GPU.)
+        SConscript("agc/SCsub")
 if env["opengl3"]:
     SConscript("gl_context/SCsub")
     SConscript("gles3/SCsub")

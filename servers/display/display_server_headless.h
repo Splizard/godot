@@ -46,6 +46,9 @@ private:
 	static Vector<String> get_rendering_drivers_func() {
 		Vector<String> drivers;
 		drivers.push_back("dummy");
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+		drivers.push_back("agc");
+#endif
 		return drivers;
 	}
 
@@ -66,6 +69,11 @@ protected:
 	Vector2i size = Size2i(64, 64);
 
 public:
+#ifdef AGC_SHADER_CONTAINER_ENABLED
+	// Makes the context of the PlayStation 5's driver without its GPU (the drivers are not the servers' to include).
+	inline static RenderingContextDriver *(*create_agc_context_func)() = nullptr;
+#endif
+
 	bool has_feature(DisplayServerEnums::Feature p_feature) const override { return false; }
 	String get_name() const override { return "headless"; }
 

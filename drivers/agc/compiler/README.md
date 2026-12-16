@@ -49,8 +49,8 @@ Only vertex, fragment and compute stages are compiled.
 
 ## Emulators
 
-An engine that is built with `ps5_emulator=yes`, and an export with the custom
-feature `ps5_emulator`, compile for an emulator of the console that lacks
+An engine that is built with `ps5_emulator=yes`, and an export whose preset has
+`shader_baker/emulator`, compile for an emulator of the console that lacks
 instructions (`AGCCompilerRequest::emulated_gpu`): the code has no multiply
 that makes zero of zero times anything (the GPU's `v_mul_legacy_f32`, which a
 power and a sign are otherwise compiled to), no `s_or_saveexec`, no
