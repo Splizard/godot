@@ -3853,6 +3853,14 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 
 		wl_display_flush(data->wl_display);
 
+		// We're registered as a reader from here on, so a roundtrip in another thread
+		// can't read its reply before we wake up. One that has finished already won't
+		// wake us up anymore though, so we have to check before waiting too.
+		if (data->thread_done.is_set()) {
+			wl_display_cancel_read(data->wl_display);
+			break;
+		}
+
 		// Wait for the event file descriptor to have new data.
 		poll(&poll_fd, 1, -1);
 
@@ -6360,7 +6368,11 @@ void WaylandThread::destroy() {
 
 		// By sending a roundtrip message we're unblocking the polling thread so that
 		// it can realize that it's done and also handle every event that's left.
-		wl_display_roundtrip(wl_display);
+		// It might be handling some itself right now, thus the mutex.
+		{
+			MutexLock mutex_lock(mutex);
+			wl_display_roundtrip(wl_display);
+		}
 
 		events_thread.wait_to_finish();
 	}
